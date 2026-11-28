@@ -142,6 +142,8 @@ describe('canais da empresa', () => {
     expect(screen.getAllByRole('button', { name: 'Aprovar' })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Aprovar' }));
     await waitFor(() => expect(aprovar).toHaveBeenCalledWith('k2'));
+    // Aprovar relê a lista: espera o cartão do Frete voltar e sair de "ocupado" antes de descartar.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Aprovar' })).toHaveProperty('disabled', false));
     fireEvent.click(screen.getAllByRole('button', { name: 'Descartar' })[0]);
     fireEvent.click(await screen.findByRole('button', { name: 'Confirmar descarte' }));
     await waitFor(() => expect(apagar).toHaveBeenCalledWith('k2'));
