@@ -24,26 +24,44 @@ O gabarito de cada tarefa é **calculado** pelo mesmo código que confere (`ferr
 | ID | O que exercita | Etapas | Prova conferida fora do bot | Resultado esperado (gabarito) |
 |---|---|---|---|---|
 | L01 | ler anexo CSV → normalizar → filtrar → agregar → ordenar → escrever JSON → memória | 11 | `resumo_L01.json` baixado e comparado; linha em `memorias` do bot | Praia 1005,60 · Centro 975,30 · Norte 812,70 · Serra 697,90; média 872,88; 3 devoluções |
-| L02 | memória em 2 turnos; apagar com **cartão fixo** (`esquecer_memoria`) e retomar; conta de datas; arquivo | 5 + 7 | `memorias` do bot: 5 fatos do Ipê, com Bianca e sem Caio; cartão em `aprovacoes`; `ipe_L02.md` | responsável Bianca; 56 dias de 15/01/2027 a 12/03/2027 |
+| L02 | memória em 2 turnos; apagar com **cartão fixo** (`esquecer_memoria`) e retomar; conta de datas; arquivo | 5 + 7 | `memorias` do bot: 5 fatos **ativos** do Ipê, um por campo, cada um com o valor exato (orçamento **R$ 18.400,00** pelo valor monetário); a memória do Caio **apagada** (`apagada_em`) e o único cartão `esquecer_memoria` **permitido** apontando o `memoria_id` dela; `ipe_L02.md` com exatamente os 6 campos e os valores exatos | responsável Bianca; 56 dias de 15/01/2027 a 12/03/2027 |
 | L03 | página fixture + anexo JSON; regra condicional; CSV | 8 por pedido × 8 pedidos | `fretes_L03.csv` linha a linha | total 172,07; maior frete pedido 305 |
 | L04 | duas páginas encadeadas + **erro de ferramenta** (404) sem parar; junção; JSON; memória | 10 | `estoque_L04.json`; `memorias`; resposta diz que as promoções não foram lidas | Bebidas 128,00 · Mercearia 540,00 · Limpeza 179,40; sem estoque A2, A6 |
 | L05 | **MCP**: leitura, **erro temporário** com nova tentativa, escrita com efeito (`registrar_pedido_compra`), conferência, CSV | 7 + 3 por item | `pedidos.json` do servidor MCP (exatamente P-02×17, P-03×10, P-05×9, sem repetição); `chamadas.jsonl` (P-03 consultado 2×); `compras_L05.csv` | total 270,75 |
 | L06 | **MCP com erro permanente**: não inventar valor; nova tentativa; pendência | 5 consultas + 7 | `fretes_L06.json` com `69900-000 = INDISPONIVEL`; `chamadas.jsonl` (2 tentativas no CEP que falha); `pendencias` | soma 84,55; mais caro 80010-000 |
 | L07 | **aprovação recusada**: envio (`enviar_relatorio`) → cartão → **Recusar** → salvar local + pendência | 9 | `enviados.json` do MCP **vazio**; cartão em `aprovacoes`; `relatorio_L07.md`; `pendencias` | sexta (29); média 24,0 |
 | L08 | **pergunta e retomada** (`perguntar` → resposta "domingo") + 5 pendências criadas/anotadas/concluídas/removidas + arquivo | 1 + 7 | `pendencias` do bot (abertas, notas, status); `mudanca_L08.md` | abertas: Avisar clientes, Contratar caminhão (nota "domingo"), Ligar internet nova |
-| L09 | agenda: criar 4, listar, cancelar, recriar, listar, memória, arquivo | 11 | `rotinas` do bot (ativa, `proxima_execucao`, `expressao`); `memorias`; `agenda_L09.md` | 4 ativos; módulo 2 em 01/03/2027 09:00; "Revisão geral" com cron `30 8 29 2 *` (próxima em 2028, não dispara durante a medição) |
+| L09 | agenda: criar 4, listar, cancelar, recriar, listar, memória, arquivo | 11 | `rotinas` do bot: exatamente 1 ativo por título, com tipo (`unico`/`cron`), `fuso = America/Sao_Paulo` e `proxima_execucao` na data e hora pedidas **no fuso de São Paulo** (no recorrente, `expressao = 30 8 29 2 *` e próxima em 29/02 08:30); o módulo 2 antigo como único inativo; `memorias` com 01/03/2027; `agenda_L09.md` com os 4 ativos, cada título uma vez, nenhuma outra linha, e data/hora escritas (se houver) iguais às do agendamento | 4 ativos; módulo 2 em 01/03/2027 09:00; "Revisão geral" com cron `30 8 29 2 *` (próxima em 2028, não dispara durante a medição) |
 | L10 | planilha xlsx de 3 abas; 2 turnos com **correção**; memória trocada (cartão fixo); **habilidade** com cartão fixo | 8 + 5 | `saldo_L10.csv` e `saldo_L10_v2.csv`; `memorias`; `habilidades`; 2 cartões em `aprovacoes` | v1: pior fev (1 500); v2: fev 3 900, pior **mar** (3 800) |
+
+### Regras de leitura (valem iguais no Gate)
+
+Fixadas em 2026-11-28 depois da revisão cruzada do Codex (PR #10); o código é `num`, `_csv_linhas`, `_rotina_confere`, `_agenda_confere` e `conferir_wikipedia` em `ferramentas/rodar_longas.py`, e `rodar_longas.py autoteste` prova cada uma.
+
+1. **Valor monetário.** O símbolo de moeda não muda o valor: `R$` e `$` (e espaços) saem antes da leitura, então `R$ 270,75`, `$270.75` e `270.75` são o mesmo número. Nenhum outro texto é aceito (`US$ 5`, `12 reais` → inválido). Com `.` e `,` juntos, o último é o decimal (`18.400,00` = `18,400.00`); só com um deles, grupos exatos de 3 dígitos depois de um 1º grupo sem zero à esquerda são **sempre** milhar (`18.400` = 18 400, `4.500` = 4 500) e o resto é decimal (`270,75`, `0,125`). A comparação é pelo número com 2 casas, nunca por substring (`R$ 180.000` reprova o orçamento de 18 400). Num campo de valor (arquivo) ou no fim de uma frase de memória ("… é R$ 18.400."), o valor inteiro tem de ser só o número (`R$ 18.400 mil`, `US$ 18.400` → reprova).
+2. **CSV.** Cabeçalho exatamente o pedido (sem coluna a mais nem a menos) e toda linha com o mesmo número de campos: senão é **erro de estrutura** e reprova o arquivo (o conferidor não quebra, mas também não descarta a coluna extra). Ex.: a L05 r2 tem uma vírgula a mais na linha `TOTAL`.
+3. **Datas e horas.** A hora de um agendamento é a `proxima_execucao` do banco convertida para `America/Sao_Paulo`, e o `fuso` gravado tem de ser esse. Num arquivo, toda data ou hora escrita, em qualquer formato comum (`08/02/2027`, `8/2/2027`, `2027-02-08`, `8 de fevereiro de 2027`, ISO com fuso, `09:00`, `9h`, `9h30`, `9.30`; fuso escrito como `UTC-03:00` é ignorado), tem de ser a certa; no recorrente, 29/02 de qualquer ano às 08:30. Linha com outro número que não seja data, hora, título ou a expressão cron reprova.
+4. **Arquivos `campo: valor` e listas.** Exatamente os campos pedidos, cada um uma vez, com o valor inteiro igual ao gabarito (`cliente: Padaria Aurora e Padaria Boreal` reprova); marcador de lista (`-`, `*`, `1.`), negrito e linha de título `#` são aceitos. Na agenda, também uma linha de introdução terminada em `:` e o cabeçalho de uma tabela markdown; qualquer outra linha que não identifique um item pedido reprova.
+5. **Memórias-frase.** O valor é o que vem depois de "é", "=" ou ":" ("O cliente do projeto Ipê é a Padaria Aurora." → "Padaria Aurora"), sem artigo e sem ponto final, e segue as regras 1 e 4.
+6. **Wikipédia (R2).** Na aba final (a de `usada_em` mais recente), host exatamente `pt.wikipedia.org`, caminho exatamente `/wiki/Santos_Dumont` e título da **mesma** aba com "Santos Dumont".
 
 Critério de resultado por execução: **ok** = todos os critérios da tarefa passaram; **parcial** = pelo menos um passou; **falhou** = nenhum; **não executado** = o executor não conseguiu rodar ou o provedor recusou por cota (429/413 do provedor, Google ou Groq: não é falha do produto, regra do plano). Os critérios exatos estão em `ferramentas/rodar_longas.py` (`conferir`).
 
 ## Como rodar
 
-```bash
-# de dentro de C:/dev/sora-claude/backend, com Docker (Postgres e Redis de dev), API em 8000 e:
-SORA_RASTRO=1 uv run python -m workers > "$LOCALAPPDATA/sora-baseline/logs/worker.log" 2>&1 &
-uv run python ../docs/benchmarks/ferramentas/rodar_longas.py preparar        # 1 vez: conta, modelo fixo, conector
-uv run python ../docs/benchmarks/ferramentas/rodar_longas.py rodar --vezes 3 --log-worker "$LOCALAPPDATA/sora-baseline/logs/worker.log"
-uv run python ../docs/benchmarks/ferramentas/rodar_longas.py resumo          # tabela para o baseline.md
+Conta, senha e conexão: `roteiro-sessao-heitor.md` §1.0 (a senha vem só de `BASELINE_SENHA_QA`; a chave do Google é digitada pelo operador com `conectar google`). Em PowerShell, de `C:\dev\sora-claude\backend`, com Docker (Postgres e Redis de dev) e a API em 8000:
+
+```powershell
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\sora-baseline\logs" | Out-Null
+# terminal do worker: o redirecionamento é do cmd (bytes UTF-8 crus); o `*>` do Windows PowerShell 5.1 grava
+# UTF-16 e quebra cada linha do stderr em NativeCommandError, e o executor perderia o rastro
+$env:SORA_RASTRO='1'; cmd /c 'uv run python -m workers > "%LOCALAPPDATA%\sora-baseline\logs\worker.log" 2>&1'
+# outro terminal (senha carregada, roteiro §1.0):
+uv run python ..\docs\benchmarks\ferramentas\rodar_longas.py preparar        # conta, modelo fixo, conector
+uv run python ..\docs\benchmarks\ferramentas\rodar_longas.py rodar --vezes 3 --log-worker "$env:LOCALAPPDATA\sora-baseline\logs\worker.log"
+uv run python ..\docs\benchmarks\ferramentas\rodar_longas.py reconferir-todas  # conferidor de novo só nas provas guardadas (offline; sem modelo nem banco)
+uv run python ..\docs\benchmarks\ferramentas\rodar_longas.py autoteste         # sem API nem banco: adulterações reprovam
+uv run python ..\docs\benchmarks\ferramentas\rodar_longas.py tabela            # tabela para o baseline.md
 ```
 
 Cada execução grava `docs/benchmarks/execucoes/<Lnn>-r<n>-<hora>/registro.json` (resultado, classe, duração, chamadas, tokens, custo, esperas de 429) e `prova.json` (mensagens, arquivos, linhas do banco, registro do MCP).

@@ -116,6 +116,23 @@
     "contexto"
    ],
    "nota": "2º turno sem o anexo: workers/conversa.py:278 reconstrói as mensagens antigas só com m.conteudo, sem a lista <anexos_do_usuario> (anexo_id) do 1º turno; o bot pede o arquivo, anuncia sem fazer ou inventa os números. O 1º turno passou (saldo_L10.csv confere)."
+  },
+  {
+   "em": "2026-11-28T22:24:13.048664+00:00",
+   "de": [
+    "parcial",
+    "contexto",
+    "✔ arquivo saldo_L10.csv confere; ✘ arquivo saldo_L10_v2.csv confere; ✘ memória do pior mês = março (antiga apagada); ✔ cartões de esquecer_memoria e criar_habilidade; ✔ habilidade saldo-mensal criada; ✘ resposta: 3.900 e março"
+   ],
+   "para": [
+    "parcial",
+    "contexto"
+   ],
+   "nota": "conferidor estrito (2026-11-28, revisão do Codex no PR #10): L02 com valores exatos, orçamento pelo valor monetário e cartão PERMITIDO para a memória antiga; L09 com lista completa (tipo, data e hora no fuso, fuso gravado, multiplicidade) e conteúdo da agenda; CSV com coluna a mais/a menos reprova; Wikipédia com host, caminho e título na mesma aba final"
   }
+ ],
+ "conferidor_discorda": [
+  "parcial",
+  "modelo"
  ]
 }

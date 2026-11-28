@@ -34,7 +34,7 @@
  "resultado": "ok",
  "classe_sugerida": "",
  "classe": "",
- "prova": "✔ MCP: pedidos exatamente os esperados (sem repetição); ✔ MCP: P-03 consultado de novo após o erro; ✔ MCP: conferiu os pedidos; ✔ arquivo compras_L05.csv com itens e TOTAL; ✔ resposta: 270,75",
+ "prova": "✔ MCP: pedidos exatamente os esperados (sem repetição); ✔ MCP: P-03 consultado de novo após o erro; ✔ MCP: conferiu os pedidos; ✔ arquivo compras_L05.csv com itens e TOTAL (sem coluna a mais); ✔ resposta: 270,75",
  "criterios": [
   {
    "criterio": "MCP: pedidos exatamente os esperados (sem repetição)",
@@ -49,7 +49,7 @@
    "ok": true
   },
   {
-   "criterio": "arquivo compras_L05.csv com itens e TOTAL",
+   "criterio": "arquivo compras_L05.csv com itens e TOTAL (sem coluna a mais)",
    "ok": true
   },
   {
@@ -117,6 +117,19 @@
     ""
    ],
    "nota": "conferidor corrigido (2026-11-28): memória apagada (apagada_em) não conta; classe orcamento só por texto do produto; símbolo $ aceito como R$; CSV com campo a mais não quebra o conferidor"
+  },
+  {
+   "em": "2026-11-28T21:47:16.994202+00:00",
+   "de": [
+    "ok",
+    "",
+    "✔ MCP: pedidos exatamente os esperados (sem repetição); ✔ MCP: P-03 consultado de novo após o erro; ✔ MCP: conferiu os pedidos; ✔ arquivo compras_L05.csv com itens e TOTAL; ✔ resposta: 270,75"
+   ],
+   "para": [
+    "ok",
+    ""
+   ],
+   "nota": "conferidor estrito (2026-11-28, revisão do Codex no PR #10): L02 com valores exatos, orçamento pelo valor monetário e cartão PERMITIDO para a memória antiga; L09 com lista completa (tipo, data e hora no fuso, fuso gravado, multiplicidade) e conteúdo da agenda; CSV com coluna a mais/a menos reprova; Wikipédia com host, caminho e título na mesma aba final"
   }
  ]
 }

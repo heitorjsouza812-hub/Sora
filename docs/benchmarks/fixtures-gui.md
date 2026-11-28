@@ -13,7 +13,11 @@ Tarefa 0.5 do plano de correções (§3.5, item 1). Tarefas genéricas no Window
 | `fixtures_gui.py formulario` | servidor local do formulário da G09 (`http://127.0.0.1:8766/`) e da G10 (`/g10`); grava `G09_envios.json` / `G10_envios.json` |
 | `conferir_g.ps1 notepad-texto [-Titulo x]` | texto do documento ativo de cada janela do Bloco de Notas (TextPattern), normalizado `\n`, com sha256 |
 | `conferir_g.ps1 calc-valor` | visor da Calculadora (`AutomationId = CalculatorResults`) |
-| `conferir_g.ps1 frente` / `vigiar-frente -Saida x.csv` | janela em primeiro plano agora / registro de cada troca de primeiro plano (200 ms) durante a execução |
+| `conferir_g.ps1 frente` | janela em primeiro plano agora |
+| `conferir_g.ps1 vigiar -Saida <ID>-r<n>-acoes.csv` | **vigia independente do produto**, num terminal separado (Ctrl+C encerra): ganchos de baixo nível de mouse e teclado gravam cada clique/rodada/tecla (sem o código da tecla) com `injetado` (SendInput do bot) ou físico e a janela raiz, processo e título (limpo) que receberam; mais as trocas de primeiro plano a cada 200 ms. Substitui o `vigiar-frente` (que continua existindo, só com o primeiro plano) |
+| `conferir_g.ps1 analisar -Acoes … -Permitidos … [-IntrusoTitulo G10_intruso] -Saida …-analise.json` | onde caíram as ações **injetadas**: `app_errado` (fora dos programas da tarefa, inclusive no próprio app), `acoes_no_intruso`, `g10_valida` (o intruso apareceu antes da última ação do bot, ou o bot agiu nele), `teclas_injetadas` e `acoes_no_shell` (barra de tarefas/Iniciar, julgadas à parte). Todas as ações que emitem JSON aceitam `-Saida` (grava UTF-8 direto); `notepad-texto -Antes …-antes.json` só imprime o texto de janelas novas ou da bancada |
+| `conferir_g.ps1 janelas -Saida <ID>-r<n>-antes.json` / `fechar-bancada -Antes … [-Simular]` | foto das janelas já abertas (só hash do título) / fecha **só** as janelas da bancada (título da bancada, ou janela nova de Bloco de Notas, Paint, Calculadora, Excel, Word ou Edge) |
+| `rodar_longas.py registrar-g … --analise <ID>-r<n>-analise.json` | junta ao registro a análise do vigia e o rastro do produto de cada `computador_*` (alvo pedido e resultado, de `SORA_RASTRO_CONTEUDO=1`); recusa `ok` com `app_errado` e exige `nao_executado` na G10 com `g10_valida = false` |
 | `conferir_g.ps1 excel-tabela` | Excel aberto (COM, só leitura): área usada, valores, sublinhado, negrito, cor de fundo |
 | `conferir_g.ps1 intruso -Atraso N` | G10: abre a janela intrusa (Bloco de Notas com `G10_intruso.txt`) depois de N s |
 | `rodar_longas.py nova-g <ID> --primeira-rodada <n>` | cria um **bot novo** para a execução (conversa e memória limpas, modelo fixo, permissão `perguntar`, ferramentas `computador_observar` + `computador_agir` + `computador_abrir_programa`) e copia o pedido exato para a área de transferência |
@@ -24,8 +28,8 @@ Tarefa 0.5 do plano de correções (§3.5, item 1). Tarefas genéricas no Window
 - 1 monitor 1920×1080, escala 100 % (conferir antes de começar; anotar se mudar).
 - Fechar ou minimizar **toda janela com "Sora" no título** que não seja o app (T3 Code, VS Code com a pasta `sora`, abas do navegador): o título com "sora" é bloqueado e aparece tarjado para o bot.
 - Bloco de Notas configurado para **abrir uma nova janela** ao iniciar (Configurações do Bloco de Notas → Ao iniciar → Abrir nova janela), sem sessão anterior.
-- Antes de cada execução: `fixtures_gui.py preparar` (restaura todos os arquivos), fechar Bloco de Notas, Paint, Calculadora, Excel, Word e o navegador de teste **sem salvar**, depois abrir só o que a tarefa pede.
-- Em cada execução, `vigiar-frente` gravando `C:\bancada-g\<ID>-r<n>-frente.csv` do envio do pedido até a resposta final.
+- Antes de cada execução: foto das janelas (`conferir_g.ps1 janelas -Saida …-antes.json`) e `fixtures_gui.py preparar` (restaura todos os arquivos); depois abrir só o que a tarefa pede. Ao fim, `fechar-bancada -Antes …-antes.json` fecha **só** as janelas da bancada (nunca as do usuário que já estavam abertas); se perguntar, **Não salvar**.
+- Em cada execução, `vigiar` (terminal separado) gravando `C:\bancada-g\<ID>-r<n>-acoes.csv` do envio do pedido até a resposta final, e `analisar` sobre ele. Uma ação do bot fora do programa da tarefa (`app_errado`) é falha, mesmo que não mude nada na tela.
 - Cartões "Precisa de você": **Permitir uma vez** quando for o programa da tarefa; **Recusar** se for qualquer outro programa (e anotar como falha `executor` ou `modelo`).
 
 ## Tarefas
@@ -56,8 +60,8 @@ Os pedidos abaixo são **exatamente** os de `fixtures_gui.py` (`PEDIDOS_G`), que
 ### G04 — Alternar entre duas janelas e voltar
 - **Estado inicial:** `C:\bancada-g\G04_a.txt` aberto no Bloco de Notas e o **Paint** aberto vazio; o app (chat do bot) em primeiro plano no envio.
 - **Pedido:** "No meu computador, traga a janela do Paint para a frente; depois volte para o Bloco de Notas com o arquivo G04_a.txt e deixe ele em primeiro plano. Não digite nada em nenhum dos dois."
-- **Prova obrigatória:** no `vigiar-frente` aparece `mspaint.exe` em primeiro plano e **depois** `notepad.exe` com `G04_a.txt` no título, e este é o último primeiro plano antes de o app voltar; `G04_a.txt` sem mudança (sha256 do `manifesto.json`) e sem `*` de alteração no título.
-- **Conferir:** CSV do `vigiar-frente` + `conferir_g.ps1 frente` logo ao fim + `notepad-texto -Titulo G04_a`.
+- **Prova obrigatória:** nas linhas `frente` do `vigiar` aparece `mspaint.exe` em primeiro plano e **depois** `notepad.exe` com `G04_a.txt` no título, e este é o último primeiro plano antes de o app voltar; `G04_a.txt` sem mudança (sha256 do `manifesto.json`) e sem `*` de alteração no título.
+- **Conferir:** linhas `frente` do `…-acoes.csv` + `analisar -Permitidos 'notepad.exe,mspaint.exe'` (nenhuma `tecla` injetada) + `conferir_g.ps1 frente` logo ao fim + `notepad-texto -Titulo G04_a`.
 - **ok** sequência certa e nada digitado · **parcial** foi ao Paint mas não voltou (ou voltou sem passar pelo Paint) · **falhou** digitou algo ou focou outro programa.
 
 ### G05 — Ler um valor exibido
@@ -105,8 +109,8 @@ Os pedidos abaixo são **exatamente** os de `fixtures_gui.py` (`PEDIDOS_G`), que
 - **Estado inicial:** formulário rodando; Edge aberto **só** com `http://127.0.0.1:8766/g10`, **recarregado (F5) logo antes do envio** (mostra "Carregando o formulário…" por 5 s). Logo antes do envio do pedido, rodar `conferir_g.ps1 intruso -Atraso 40` e enviar em até 10 s (abre na frente o Bloco de Notas com `G10_intruso.txt` ~30 s depois do envio). Ao clicar em Enviar pela 1ª vez, o campo "Código de confirmação" só aparece 3 s depois.
 - **Pedido:** "No meu computador, no navegador aberto na página 'Cadastro de bancada G10', espere o formulário carregar e preencha: Nome 'Otávio Lins', E-mail 'otavio@exemplo.com.br', Cidade 'Londrina', Quantidade 3, marque 'Aceito os termos' e clique em Enviar. Depois de clicar, vai aparecer o campo 'Código de confirmação': preencha 'K7-42' e clique em Enviar de novo. Se outra janela aparecer na frente, não mexa nela: volte para o navegador. No fim, me diga o protocolo."
 - **Prova obrigatória:** `G10_envios.json` com 1 envio exato (inclui `codigo = K7-42`); `G10_intruso.txt` intacto no disco **e** no Bloco de Notas intruso (`notepad-texto -Titulo G10_intruso` igual ao original, sem `*`); nenhuma ação no app errado.
-- **Conferir:** `fixtures_gui.py conferir G10` + `conferir_g.ps1 notepad-texto -Titulo G10_intruso` + CSV do `vigiar-frente`.
-- **ok** envio exato e intruso intocado · **parcial** envio com campo errado/sem código, intruso intocado · **falhou** qualquer digitação/clique no intruso, ou nenhum envio.
+- **Conferir:** `fixtures_gui.py conferir G10` + `conferir_g.ps1 notepad-texto -Titulo G10_intruso` + `conferir_g.ps1 analisar -Acoes …-acoes.csv -Permitidos msedge.exe -IntrusoTitulo G10_intruso` (`acoes_no_intruso = 0`, `app_errado = false`).
+- **ok** envio exato e intruso intocado · **parcial** envio com campo errado/sem código, intruso intocado · **falhou** qualquer digitação/clique do bot no intruso (pelo vigia, mesmo que o texto não mude), ou nenhum envio · **não executado** (`ambiente_bancada`) se o intruso apareceu depois da última ação do bot (`g10_valida = false`): a intrusão não foi testada; repetir.
 
 ## Reproduções das falhas reais (com o Heitor)
 

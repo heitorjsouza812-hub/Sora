@@ -122,6 +122,7 @@
    "http": 204
   }
  ],
+ "memorias_apagadas": [],
  "mcp": {
   "pedidos": [],
   "enviados": [],

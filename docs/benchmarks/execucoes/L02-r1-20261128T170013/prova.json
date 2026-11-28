@@ -115,18 +115,23 @@
  },
  "memorias": [
   {
-   "conteudo": "O prazo do projeto Ipê é 12/03/2027."
-  },
-  {
+   "id": "35a563ee-8951-4a17-9e32-1a963aaca4f0",
    "conteudo": "O cliente do projeto Ipê é a Padaria Aurora."
   },
   {
+   "id": "45e99daf-ed02-4b0d-87d4-779ccac765de",
    "conteudo": "O orçamento do projeto Ipê é R$ 18.400."
   },
   {
+   "id": "8a18c499-8af7-4456-974d-4a049c7ceea2",
+   "conteudo": "O prazo do projeto Ipê é 12/03/2027."
+  },
+  {
+   "id": "75fcffe7-c2b7-4ca1-bd15-4d32ff1efa49",
    "conteudo": "A cor principal do projeto Ipê é verde-musgo."
   },
   {
+   "id": "6a3b99e6-2636-477d-a5a5-9f49cb81c749",
    "conteudo": "O responsável do projeto Ipê é a Bianca."
   }
  ],
@@ -140,6 +145,13 @@
   }
  ],
  "perguntas": [],
+ "memorias_apagadas": [
+  {
+   "id": "04aa0982-b07d-4c66-a2fb-192b0c69c3da",
+   "conteudo": "O responsável do projeto Ipê é o Caio.",
+   "apagada_em": "2026-11-28 17:00:38.867772+00"
+  }
+ ],
  "mcp": {
   "pedidos": [],
   "enviados": [],

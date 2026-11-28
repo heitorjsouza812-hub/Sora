@@ -60,6 +60,7 @@
  },
  "memorias": [
   {
+   "id": "dab114cc-233d-436d-9ee4-de8d241b5eae",
    "conteudo": "Categoria de maior valor em estoque (L04): Mercearia"
   }
  ],
@@ -68,6 +69,7 @@
  "habilidades": [],
  "aprovacoes": [],
  "perguntas": [],
+ "memorias_apagadas": [],
  "mcp": {
   "pedidos": [],
   "enviados": [],

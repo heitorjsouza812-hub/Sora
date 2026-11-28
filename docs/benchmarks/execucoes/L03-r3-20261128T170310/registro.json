@@ -18,10 +18,14 @@
  "resultado": "ok",
  "classe_sugerida": "",
  "classe": "",
- "prova": "✔ arquivo fretes_L03.csv; ✔ 8 linhas na ordem e valores; ✔ linhas certas 8/8; ✔ resposta: total 172,07 e id 305",
+ "prova": "✔ arquivo fretes_L03.csv; ✔ CSV sem coluna a mais ou a menos; ✔ 8 linhas na ordem e valores; ✔ linhas certas 8/8; ✔ resposta: total 172,07 e id 305",
  "criterios": [
   {
    "criterio": "arquivo fretes_L03.csv",
+   "ok": true
+  },
+  {
+   "criterio": "CSV sem coluna a mais ou a menos",
    "ok": true
   },
   {
@@ -71,5 +75,20 @@
  "esperas_429_s": 0,
  "erros_sse": [],
  "resposta_final": "Frete total: R$ 172,07\nPedido de maior frete: ID 305",
- "bot_apagado": true
+ "bot_apagado": true,
+ "revisao": [
+  {
+   "em": "2026-11-28T21:47:16.383783+00:00",
+   "de": [
+    "ok",
+    "",
+    "✔ arquivo fretes_L03.csv; ✔ 8 linhas na ordem e valores; ✔ linhas certas 8/8; ✔ resposta: total 172,07 e id 305"
+   ],
+   "para": [
+    "ok",
+    ""
+   ],
+   "nota": "conferidor estrito (2026-11-28, revisão do Codex no PR #10): L02 com valores exatos, orçamento pelo valor monetário e cartão PERMITIDO para a memória antiga; L09 com lista completa (tipo, data e hora no fuso, fuso gravado, multiplicidade) e conteúdo da agenda; CSV com coluna a mais/a menos reprova; Wikipédia com host, caminho e título na mesma aba final"
+  }
+ ]
 }

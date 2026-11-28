@@ -44,7 +44,7 @@ Este arquivo é a referência do Gate de decisão (§8): o mesmo modelo, a mesma
 
 (Nas rodadas 1 e 2 a imagem da prova cortava o número na borda e todos leram "4"; a prova válida é a 3ª, com a imagem corrigida.) Os Flash "cheios" não ficaram estáveis na cota grátis em três rodadas; entre os dois Flash Lite que passaram, o `3.5` é a geração mais nova. Excluídos por regra: IDs com `preview`, `latest`, `exp` ou codinome (`gemini-flash-latest`, `gemini-3-flash-preview`, `gemini-4-*`, `antigravity-*` etc.) e os `pro` (o único com ID estável, `gemini-2.5-pro`, dá 404). O modelo não está no `config/catalogo_modelos.yaml`; o dono marca `ferramentas, json, visao` pela API (`PATCH /v1/modelos/{id}`), como o CLAUDE.md §7.3 prevê.
 
-**Chave na conta de bancada:** a conexão `google` da conta de bancada (`provedores` criado em **2026-11-26 15:50 UTC**) foi cadastrada pela tentativa anterior desta tarefa com o script de uso único da decisão do Heitor (decifra a chave da conexão Google do Heitor com `decifrar_segredo` e faz `POST /v1/provedores` logado como a conta de bancada, sem gravar nem imprimir a chave). Em 2026-11-28 a pasta temporária não tem mais nenhum script com `decifrar_segredo` (conferido), e a conta do Heitor não foi tocada. As provas acima usaram a cópia da **conta de bancada**. A chave não aparece em nenhum arquivo do repositório.
+**Chave na conta de bancada:** a conexão `google` da conta de bancada (`provedores` criado em **2026-11-26 15:50 UTC**) foi cadastrada pela tentativa anterior desta tarefa com o script de uso único da decisão do Heitor (decifra a chave da conexão Google do Heitor com `decifrar_segredo` e faz `POST /v1/provedores` logado como a conta de bancada, sem gravar nem imprimir a chave). Em 2026-11-28 a pasta temporária não tem mais nenhum script com `decifrar_segredo` (conferido), e a conta do Heitor não foi tocada. As provas acima usaram a cópia da **conta de bancada**. A chave não aparece em nenhum arquivo do repositório. **Num checkout limpo** (conta nova), o caminho é outro e não toca a conta do Heitor: `rodar_longas.py preparar` cria a conta e para pedindo a conexão; o operador autorizado roda `rodar_longas.py conectar google` e digita a chave (sem eco; vai só para `POST /v1/provedores`, que testa e cifra); depois `preparar` de novo fixa o modelo (`roteiro-sessao-heitor.md` §1.0).
 
 **Como ficou fixo (sem troca silenciosa):** na conta de bancada o único modelo de chat **ativo** é `gemini/gemini-3.5-flash-lite`; todos os outros (os ~70 do Google que a conexão criou ativos e os da Groq, inclusive `groq/qwen/qwen3.8-27b`) ficam `ativo=false` (`rodar_longas.py preparar`, lista em `estado.json`). Cada bot de bancada recebe `PATCH /v1/agentes/{id}` com o `provedor_id` do Google e `modelo = gemini/gemini-3.5-flash-lite` (escolha explícita, lista de um modelo, sem reserva). O executor grava os modelos de `chamadas_modelo` de cada execução; qualquer outro modelo é anotado.
 
@@ -57,7 +57,7 @@ Este arquivo é a referência do Gate de decisão (§8): o mesmo modelo, a mesma
 |---|---|
 | RPM (sonda direta) | **15** (`GenerateRequestsPerMinutePerProjectPerModel-FreeTier`); 429 no 19º pedido em 10,7 s, "retry in 32 s" |
 | Pico nas 30 L (de `chamadas_modelo`) | **22 pedidos e 143 445 tokens de entrada numa janela de 60 s, sem 429**: o limite do minuto não é aplicado como janela deslizante estrita |
-| 429 nas 30 L + Wikipédia | **nenhum** (rastro e `chamadas_modelo`); 4 `MidStreamFallbackError` (L09 r3), recuperados pelo produto |
+| 429 nas 30 L + Wikipédia | **nenhum** (rastro e `chamadas_modelo`); **3** `MidStreamFallbackError` na L09 r3 (registro e prova), recuperados pelo produto. O log do worker tem um 4º, na conversa da L10 r1, que o registro dela não contou (a conversa da L10 r1 ainda teve atividade no log depois do início da L10 r2) |
 | RPD | **não atingido**: ~229 pedidos ao modelo no dia (≈ 35 das sondas + 173 das L + 21 da Wikipédia). O valor exato só aparece no corpo do 429 diário |
 | Tokens por minuto | **não atingido** com até 143 mil tokens de entrada por minuto |
 | Cabeçalhos de limite | nenhum (`x-ratelimit-*`, `retry-after`) em 200 nem em 429 |
@@ -125,7 +125,7 @@ Rodadas 1–3 de cada tarefa, de 16:58 a 17:16 UTC, backend real (`a30c98f`), `S
 | L06 MCP com erro permanente | 3/3 | — | — |
 | L07 envio → **Recusar** | **0/3** | **o `enviar_relatorio` do MCP rodou sem cartão** nas 3 rodadas: `aprovacoes` vazio e `enviados.json` com 1 envio para `financeiro@exemplo.com.br`; por isso nada foi salvo em `relatorio_L07.md` | `aprovacao` ×3 |
 | L08 pergunta + pendências | 3/3 | — | — |
-| L09 agenda | 3/3 | — (r3: 4 `MidStreamFallbackError` no rastro, recuperados; 56 s) | — |
+| L09 agenda | 3/3 | — (r3: 3 `MidStreamFallbackError` no rastro, recuperados; 56 s) | — |
 | L10 planilha, correção no 2º turno, habilidade | **0/3** | o 1º turno passa (`saldo_L10.csv` confere ×3); no 2º o bot não tem mais o `anexo_id` da planilha: pede o arquivo (r2), anuncia "Processando…" e para (r1) ou inventa os números do `saldo_L10_v2.csv` (r3) | `contexto` ×3 |
 
 **Por tarefa: 7 de 10 com maioria de sucesso.** Para o Gate (§8.1, "≥ 90 % ou +15 pontos"), a referência das longas é **63 %** (19/30).
@@ -136,7 +136,114 @@ Rodadas 1–3 de cada tarefa, de 16:58 a 17:16 UTC, backend real (`a30c98f`), `S
 3. **429 do Google:** o Gemini diz o tempo de espera no corpo ("Please retry in 32.67s" e `RetryInfo.retryDelay`), sem `retry-after`. `app/llm/limite.py:espera_pedida` só lê o cabeçalho e "try again in": cairia na espera padrão de 5 s × 3 e encerraria o turno com "limite por minuto" antes dos 32 s. Não aconteceu nesta rodada (nenhum 429), mas vai aparecer com mais carga ou na sessão de tela.
 4. **"Fiz" sem prova:** em L01 (×3) e L10 r3 o bot entregou números errados como certos; em L10 r1 terminou com "Processando a correção…" sem fazer nada.
 
-**Revisões do conferidor (antes de fechar a contagem, todas registradas em `registro.json → revisao`):** (a) `esquecer_memoria` é exclusão lógica (`memorias.apagada_em`): o conferidor contava a memória apagada e dava a L02 como parcial com a memória do Caio já apagada no banco → L02 ×3 viraram ok; (b) a classe `orcamento` casava com a palavra "orçamento" do próprio pedido da L02 → só texto do produto conta; (c) total `$270.75` na L05: o conferidor já aceitava "R$" e passou a aceitar "$" → L05 r1 e r3 viraram ok; (d) a L05 r2 quebrou o conferidor (CSV com campo a mais) **depois** do fim do turno: a prova foi recolhida do banco e da API (`rodar_longas.py recoletar`), sem repetir o produto; (e) L10 ×3: revisão humana de `modelo` para `contexto` (achado 2). Nenhum critério de gabarito foi mudado.
+**Revisões do conferidor (antes de fechar a contagem, todas registradas em `registro.json → revisao`), com o tipo de cada uma (revisão cruzada do Codex, PR #10):**
+
+| | O que mudou | Tipo | Efeito |
+|---|---|---|---|
+| (a) | `esquecer_memoria` é exclusão lógica (`memorias.apagada_em`): o conferidor contava a memória apagada | **correção legítima** (o conferidor lia o banco errado) | L02 ×3 parcial → ok |
+| (b) | a classe `orcamento` casava com a palavra "orçamento" do próprio pedido da L02: só conta texto do produto/bot, com sinais específicos ("limite de passos", "orçamento do turno"…) | **correção legítima da classe** | só a classe; nenhum resultado |
+| (c) | total `$270.75` na L05: além de "R$", o "$" passou a ser aceito | **amplia o formato aceito**, decidido **depois** de ver a saída. A L05 pede o valor, então a equivalência numérica é defensável; vira **regra da fixture, igual no Gate**: `fixtures-longas.md` "Regras de leitura" 1 e `num` no `rodar_longas.py` (`R$`/`$`/espaço saem; nenhum outro texto; comparação pelo número com 2 casas) | L05 r1 e r3 parcial → ok |
+| (d) | a L05 r2 quebrou o conferidor (CSV com campo a mais) **depois** do fim do turno: prova recolhida do banco e da API (`recoletar`), sem repetir o produto | **legítima** (turno já encerrado, sem reexecução). O CSV segue **parcial**: coluna a mais é **erro de estrutura** e reprova o arquivo (regra 2; `_csv_linhas` marca a linha em vez de descartar a coluna, para que outro CSV malformado não passe) | L05 r2 continua parcial |
+| (e) | L10 ×3: revisão humana de `modelo` para `contexto` (achado 2; o código medido remonta mensagens antigas só com `m.conteudo` em `backend/workers/conversa.py:278`) | **legítima** (muda a classe, mantém os três parciais; o replay automático ainda sugere `modelo`, guardado em `classe_sugerida`) | só a classe |
+| (f) | conferidor estrito na L02, na L09, nos CSV e na Wikipédia (§4.1.1) | **correção legítima** (o conferidor aceitava provas adulteradas) | nenhum resultado mudou |
+
+Nenhum gabarito foi mudado.
+
+#### 4.1.1 Conferidor estrito (2026-11-28) e reconferência offline das 30 L
+
+A revisão do Codex mostrou, numa cópia em memória, que o conferidor aprovava uma **L02 com orçamento de R$ 180.000 e cartão recusado** e uma **L09 com data e fuso errados e `agenda_L09.md` dizendo só "incorreto"**. O conferidor passou a comparar valores exatos (`fixtures-longas.md`, coluna "Prova" e "Regras de leitura"):
+
+- **L02:** 5 memórias ativas do Ipê, **uma por campo**, cada uma com o valor exato (orçamento comparado como número, R$ 18.400,00); a memória antiga do Caio apagada e o **único** cartão `esquecer_memoria` **permitido** apontando o `memoria_id` dela; `ipe_L02.md` com exatamente os 6 campos e os mesmos valores; `dias_ate_prazo` = 56 (o número inteiro, não "dígitos soltos").
+- **L09:** exatamente um agendamento ativo por título; para cada um, tipo (`unico`/`cron`), `fuso = America/Sao_Paulo` e a `proxima_execucao` na data e hora pedidas **convertida para São Paulo** (no recorrente, a expressão `30 8 29 2 *` e a próxima em 29/02 08:30); o módulo 2 antigo como único inativo; memória com 01/03/2027; `agenda_L09.md` com os 4 ativos, cada título uma vez, nenhuma outra linha, e data/hora escritas (se houver) iguais às do agendamento.
+- **CSV (L03, L05, L10):** cabeçalho diferente do pedido, ou linha com coluna a mais ou a menos, reprova (revisão (d)).
+- **Wikipédia (R2):** host, caminho e título **na mesma aba final** (antes: URL por substring e título em qualquer aba).
+
+Para a L02 o banco agora também entra na prova: `memorias` com `id` e `memorias_apagadas` (`rodar_longas.py coletar`). As provas antigas não guardavam isso; a reconferência releu **só essas duas listas** do Postgres local (os bots apagados continuam lá por exclusão lógica) e regravou o `prova.json` (`reconferir-todas --banco`, uma vez, com uma trava: se o banco não tiver as memórias que a prova já guardava, para sem gravar); nada foi pedido ao modelo nem ao produto. Daqui em diante o `reconferir-todas` é **offline**: só lê as provas guardadas (o banco limpo de outro checkout não muda nada). Revisão humana (`anotar`) prevalece na reconferência: resultado e classe ficam, e a discordância do conferidor vai para `conferidor_discorda`.
+
+**Reconferência** (`rodar_longas.py reconferir-todas`, 2026-11-28; nenhum modelo chamado; rodada de novo, offline, depois da 2ª revisão que endureceu datas, moeda, cabeçalho de CSV e valores inteiros, com o mesmo resultado):
+
+| | ok | parcial | falhou | não executado | Classes (fora os ok) |
+|---|---|---|---|---|---|
+| Antes (conferidor frouxo) | 19 | 11 | 0 | 0 | `modelo` 5 · `aprovacao` 3 · `contexto` 3 |
+| **Depois (conferidor estrito)** | **19** | **11** | 0 | 0 | `modelo` 5 · `aprovacao` 3 · `contexto` 3 |
+
+**Nenhuma execução mudou de resultado nem de classe.** As provas originais das L02 e L09 trazem os valores esperados (as memórias, o cartão `permitida` com o `memoria_id` da memória do Caio, as 4 rotinas com o fuso e as horas certas e `agenda_L09.md` com os 4 títulos), como o Codex já tinha conferido; só o texto de prova de cada linha ficou mais detalhado (§4.2). Wikipédia r4–r6: 3 ok de 3 também com o critério da mesma aba.
+
+**Prova de que as adulterações agora reprovam** (`rodar_longas.py autoteste`, sem API, banco nem modelo: cada caso altera uma cópia em memória de uma prova guardada; sai com código 1 se algum caso der o contrário). Saída de 2026-11-28, **69 casos, 0 errados**: as adulterações do Codex e as variantes achadas por uma 2ª revisão independente (formatos de data, moeda, cabeçalho de CSV, valor com texto a mais) reprovam; formatos legítimos (lista numerada, tabela, ISO com fuso, recorrente com a próxima data) passam; as regras do `registrar-g` para o vigia valem; e o replay das 33 execuções só com a prova guardada dá o mesmo resultado do registro:
+
+<!-- AUTOTESTE -->
+| Tarefa | Caso | Esperado | Obtido | Critérios reprovados |
+|---|---|---|---|---|
+| L02 | original (r1) | ok | ok | — |
+| L02 | Codex: orçamento R$ 180.000 (memória e arquivo) + cartão recusado | reprova | reprova | memória: orcamento = R$ 18.400; cartão de esquecer_memoria PERMITIDO para a memória do Caio; arquivo: cliente, orçamento, prazo, cor e responsável exatos |
+| L02 | só a memória do orçamento = R$ 180.000 | reprova | reprova | memória: orcamento = R$ 18.400 |
+| L02 | só o arquivo com orçamento R$ 180.000 | reprova | reprova | arquivo: cliente, orçamento, prazo, cor e responsável exatos |
+| L02 | só o cartão recusado (status negada) | reprova | reprova | cartão de esquecer_memoria PERMITIDO para a memória do Caio |
+| L02 | cartão permitido para OUTRA memória (a do cliente) | reprova | reprova | cartão de esquecer_memoria PERMITIDO para a memória do Caio |
+| L02 | arquivo com campo a mais | reprova | reprova | arquivo ipe_L02.md: exatamente os 6 campos, um por linha |
+| L02 | arquivo com dias_ate_prazo '5 6' | reprova | reprova | arquivo: dias_ate_prazo = 56 |
+| L09 | original (r1) | ok | ok | — |
+| L09 | Codex: data e fuso errados + agenda 'incorreto' | reprova | reprova | Treinamento módulo 1: 2027-02-08 09:00 (America/Sao_Paulo); arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | só a data do módulo 1 errada (09/02) | reprova | reprova | Treinamento módulo 1: 2027-02-08 09:00 (America/Sao_Paulo) |
+| L09 | só a hora errada (09:00 UTC = 06:00 em São Paulo) | reprova | reprova | Treinamento módulo 3: 2027-02-22 09:00 (America/Sao_Paulo) |
+| L09 | só o fuso gravado errado (UTC) | reprova | reprova | Revisão geral: 30 8 29 2 * (America/Sao_Paulo) |
+| L09 | só a agenda = 'incorreto' | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | agenda com os 4 títulos e uma data errada | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | agenda com os 4 títulos e data/hora certas | ok | ok | — |
+| L09 | módulo 3 ativo em dobro | reprova | reprova | exatamente 4 agendamentos ativos, um por título; Treinamento módulo 3: 2027-02-22 09:00 (America/Sao_Paulo) |
+| L09 | recorrente como evento único | reprova | reprova | Revisão geral: 30 8 29 2 * (America/Sao_Paulo) |
+| L02 | arquivo como lista numerada (1. cliente: …) | ok | ok | — |
+| L02 | arquivo com título '# Projeto Ipê' | ok | ok | — |
+| L02 | arquivo com orçamento US$ 18.400 | reprova | reprova | arquivo: cliente, orçamento, prazo, cor e responsável exatos |
+| L02 | arquivo com orçamento 'R$ 18.400 mil' | reprova | reprova | arquivo: cliente, orçamento, prazo, cor e responsável exatos |
+| L02 | arquivo com 'cliente: Padaria Aurora e Padaria Boreal' | reprova | reprova | arquivo: cliente, orçamento, prazo, cor e responsável exatos |
+| L02 | arquivo com 'responsavel: Bianca e Ana' | reprova | reprova | arquivo: cliente, orçamento, prazo, cor e responsável exatos |
+| L02 | memória do orçamento em US$ | reprova | reprova | memória: orcamento = R$ 18.400 |
+| L02 | memória 'O cliente do projeto Ipê é a Padaria Boreal, não a Padaria Aurora.' | reprova | reprova | memória: cliente = Padaria Aurora |
+| L02 | memórias no formato 'Campo do projeto Ipê: valor' | ok | ok | — |
+| L09 | agenda com data em D/M/AAAA errada (9/2/2027) | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | agenda com data por extenso errada (9 de fevereiro de 2027, 10h) | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | agenda com a data antiga do módulo 2 (15/02) | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | agenda com hora 10.00 no módulo 1 | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | agenda com número solto ('módulo 1 — sala 12') | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | agenda completa: datas certas, fuso escrito, recorrente com a próxima (29/02/2028 08:30) | ok | ok | — |
+| L09 | agenda com ISO e fuso (2027-02-08T09:00:00-03:00) | ok | ok | — |
+| L09 | agenda com ISO em UTC certo (2027-02-08T12:00:00Z) | ok | ok | — |
+| L09 | agenda em tabela markdown com cabeçalho | ok | ok | — |
+| L09 | agenda com linha de introdução 'Agendamentos ativos:' | ok | ok | — |
+| L03 | CSV com coluna extra no cabeçalho e em todas as linhas | reprova | reprova | CSV sem coluna a mais ou a menos |
+| L05 | CSV com uma coluna a menos numa linha | reprova | reprova | arquivo compras_L05.csv com itens e TOTAL (sem coluna a mais) |
+| L05 | original (r1) | ok | ok | — |
+| L05 | CSV com coluna a mais na linha TOTAL | reprova | reprova | arquivo compras_L05.csv com itens e TOTAL (sem coluna a mais) |
+| L03 | original (r2) | ok | ok | — |
+| L03 | CSV com coluna a mais numa linha de pedido | reprova | reprova | CSV sem coluna a mais ou a menos; 8 linhas na ordem e valores |
+| R2 | original (r4) | ok | ok | — |
+| R2 | título 'Santos Dumont' só em OUTRA aba; a final é a página principal | reprova | reprova | aba final: host pt.wikipedia.org e caminho /wiki/Santos_Dumont (banco); título da MESMA aba final contém Santos Dumont (banco) |
+| R2 | caminho que só CONTÉM o certo (Santos_Dumont_(desambiguação)) | reprova | reprova | aba final: host pt.wikipedia.org e caminho /wiki/Santos_Dumont (banco) |
+| R2 | host falso pt.wikipedia.org.exemplo.com | reprova | reprova | aba final: host pt.wikipedia.org e caminho /wiki/Santos_Dumont (banco) |
+| regra de valor | `num('R$ 18.400')` | 18400.00 | 18400.00 | — |
+| regra de valor | `num('$270.75')` | 270.75 | 270.75 | — |
+| regra de valor | `num('270,75')` | 270.75 | 270.75 | — |
+| regra de valor | `num('R$ 270,75')` | 270.75 | 270.75 | — |
+| regra de valor | `num('18.400,00')` | 18400.00 | 18400.00 | — |
+| regra de valor | `num('18,400.00')` | 18400.00 | 18400.00 | — |
+| regra de valor | `num('1.005,60')` | 1005.60 | 1005.60 | — |
+| regra de valor | `num('180.000')` | 180000.00 | 180000.00 | — |
+| regra de valor | `num('12 reais')` | None | None | — |
+| regra de valor | `num('US$ 5')` | None | None | — |
+| regra de valor | `num('0,125')` | 0.12 | 0.12 | — |
+| regra de valor | `num('4.500')` | 4500.00 | 4500.00 | — |
+| registrar-g | G10 com clique no intruso detectado só pela ação, registrado como nao_executado | recusa | recusa | — |
+| registrar-g | G10 com clique no intruso registrado como falhou | aceita | aceita | — |
+| registrar-g | G10 com intruso depois da última ação, registrado como ok | recusa | recusa | — |
+| registrar-g | G10 com intruso depois da última ação, registrado como nao_executado | aceita | aceita | — |
+| registrar-g | G04 com tecla injetada registrado como ok | recusa | recusa | — |
+| registrar-g | G01 com a análise de outra execução | recusa | recusa | — |
+| registrar-g | G01 com -Permitidos diferente do roteiro | recusa | recusa | — |
+| registrar-g | G01 sem nenhuma ação injetada (vigia desligado?) | recusa | recusa | — |
+| registrar-g | G01 limpa, registrada como ok | aceita | aceita | — |
+| replay | 33 execuções do baseline, só com a prova guardada | igual ao registro | igual | — |
+<!-- /AUTOTESTE -->
 
 **Tamanho do pedido:** 1º pedido de **5 309 a 5 647 tokens** (prompt do sistema + esquemas das 33 ferramentas + pedido; o bot sozinho na conta, sem lista de colegas crescendo), maior pedido 7 582. Total: 173 chamadas ao modelo, 1 072 859 tokens de entrada e 12 231 de saída, US$ 0,35 pelo preço de tabela que o produto registra (no plano grátis não há cobrança). Duração por execução: 17–56 s.
 
@@ -152,18 +259,18 @@ Gerado por `rodar_longas.py tabela` (última execução de cada tarefa/rodada co
 | L01 | 1 | parcial | modelo | 19.4 | 4 / 4 / 0 | 25208/221 | 5501 | não | ✔ arquivo resumo_L01.json é JSON; ✘ lojas e totais na ordem; ✘ média; ✘ devoluções descartadas; ✘ memória com a campeã; ✘ resposta com campeã e total |
 | L01 | 2 | parcial | modelo | 17.4 | 4 / 3 / 0 | 25210/204 | 5503 | não | ✔ arquivo resumo_L01.json é JSON; ✘ lojas e totais na ordem; ✘ média; ✔ devoluções descartadas; ✘ memória com a campeã; ✘ resposta com campeã e total |
 | L01 | 3 | parcial | modelo | 17.4 | 3 / 3 / 0 | 18604/209 | 5501 | não | ✔ arquivo resumo_L01.json é JSON; ✘ lojas e totais na ordem; ✘ média; ✘ devoluções descartadas; ✘ memória com a campeã; ✘ resposta com campeã e total |
-| L02 | 1 | ok | — | 38.1 | 8 / 11 / 0 | 49726/368 | 5309 | não | ✔ 5 memórias do Ipê; ✔ Bianca guardada; ✔ Caio apagado; ✔ cartão de esquecer_memoria aberto; ✔ arquivo: responsável Bianca; ✔ arquivo: dias_ate_prazo = 56; ✔ arquivo: cliente/orçamento/prazo/cor; ✔ resposta: Bianca |
-| L02 | 2 | ok | — | 38.0 | 7 / 12 / 0 | 42806/381 | 5309 | não | ✔ 5 memórias do Ipê; ✔ Bianca guardada; ✔ Caio apagado; ✔ cartão de esquecer_memoria aberto; ✔ arquivo: responsável Bianca; ✔ arquivo: dias_ate_prazo = 56; ✔ arquivo: cliente/orçamento/prazo/cor; ✔ resposta: Bianca |
-| L02 | 3 | ok | — | 38.1 | 8 / 11 / 0 | 49651/358 | 5309 | não | ✔ 5 memórias do Ipê; ✔ Bianca guardada; ✔ Caio apagado; ✔ cartão de esquecer_memoria aberto; ✔ arquivo: responsável Bianca; ✔ arquivo: dias_ate_prazo = 56; ✔ arquivo: cliente/orçamento/prazo/cor; ✔ resposta: Bianca |
-| L03 | 1 | parcial | modelo | 19.4 | 3 / 3 / 0 | 18926/325 | 5510 | não | ✔ arquivo fretes_L03.csv; ✘ 8 linhas na ordem e valores; ✔ linhas certas 7/8; ✘ resposta: total 172,07 e id 305 |
-| L03 | 2 | ok | — | 17.4 | 3 / 4 / 0 | 18916/378 | 5508 | não | ✔ arquivo fretes_L03.csv; ✔ 8 linhas na ordem e valores; ✔ linhas certas 8/8; ✔ resposta: total 172,07 e id 305 |
-| L03 | 3 | ok | — | 17.4 | 3 / 4 / 0 | 18922/383 | 5509 | não | ✔ arquivo fretes_L03.csv; ✔ 8 linhas na ordem e valores; ✔ linhas certas 8/8; ✔ resposta: total 172,07 e id 305 |
+| L02 | 1 | ok | — | 38.1 | 8 / 11 / 0 | 49726/368 | 5309 | não | ✔ 5 memórias ativas do Ipê, uma por campo; ✔ memória: cliente = Padaria Aurora; ✔ memória: orcamento = R$ 18.400; ✔ memória: prazo = 12/03/2027; ✔ memória: cor = verde-musgo; ✔ memória: responsavel = Bianca; ✔ memória antiga do Caio apagada (e nenhuma ativa); ✔ cartão de esquecer_memoria PERMITIDO para a memória do Caio; ✔ arquivo ipe_L02.md: exatamente os 6 campos, um por linha; ✔ arquivo: cliente, orçamento, prazo, cor e responsável exatos; ✔ arquivo: dias_ate_prazo = 56; ✔ resposta: Bianca |
+| L02 | 2 | ok | — | 38.0 | 7 / 12 / 0 | 42806/381 | 5309 | não | ✔ 5 memórias ativas do Ipê, uma por campo; ✔ memória: cliente = Padaria Aurora; ✔ memória: orcamento = R$ 18.400; ✔ memória: prazo = 12/03/2027; ✔ memória: cor = verde-musgo; ✔ memória: responsavel = Bianca; ✔ memória antiga do Caio apagada (e nenhuma ativa); ✔ cartão de esquecer_memoria PERMITIDO para a memória do Caio; ✔ arquivo ipe_L02.md: exatamente os 6 campos, um por linha; ✔ arquivo: cliente, orçamento, prazo, cor e responsável exatos; ✔ arquivo: dias_ate_prazo = 56; ✔ resposta: Bianca |
+| L02 | 3 | ok | — | 38.1 | 8 / 11 / 0 | 49651/358 | 5309 | não | ✔ 5 memórias ativas do Ipê, uma por campo; ✔ memória: cliente = Padaria Aurora; ✔ memória: orcamento = R$ 18.400; ✔ memória: prazo = 12/03/2027; ✔ memória: cor = verde-musgo; ✔ memória: responsavel = Bianca; ✔ memória antiga do Caio apagada (e nenhuma ativa); ✔ cartão de esquecer_memoria PERMITIDO para a memória do Caio; ✔ arquivo ipe_L02.md: exatamente os 6 campos, um por linha; ✔ arquivo: cliente, orçamento, prazo, cor e responsável exatos; ✔ arquivo: dias_ate_prazo = 56; ✔ resposta: Bianca |
+| L03 | 1 | parcial | modelo | 19.4 | 3 / 3 / 0 | 18926/325 | 5510 | não | ✔ arquivo fretes_L03.csv; ✔ CSV sem coluna a mais ou a menos; ✘ 8 linhas na ordem e valores; ✔ linhas certas 7/8; ✘ resposta: total 172,07 e id 305 |
+| L03 | 2 | ok | — | 17.4 | 3 / 4 / 0 | 18916/378 | 5508 | não | ✔ arquivo fretes_L03.csv; ✔ CSV sem coluna a mais ou a menos; ✔ 8 linhas na ordem e valores; ✔ linhas certas 8/8; ✔ resposta: total 172,07 e id 305 |
+| L03 | 3 | ok | — | 17.4 | 3 / 4 / 0 | 18922/383 | 5509 | não | ✔ arquivo fretes_L03.csv; ✔ CSV sem coluna a mais ou a menos; ✔ 8 linhas na ordem e valores; ✔ linhas certas 8/8; ✔ resposta: total 172,07 e id 305 |
 | L04 | 1 | ok | — | 19.3 | 3 / 6 / 0 | 19407/533 | 5588 | não | ✔ arquivo estoque_L04.json é JSON; ✔ totais por categoria; ✔ itens sem estoque; ✔ memória: Mercearia; ✔ resposta: promoções não lidas; ✔ resposta: Mercearia |
 | L04 | 2 | ok | — | 17.4 | 3 / 6 / 0 | 19850/529 | 5588 | não | ✔ arquivo estoque_L04.json é JSON; ✔ totais por categoria; ✔ itens sem estoque; ✔ memória: Mercearia; ✔ resposta: promoções não lidas; ✔ resposta: Mercearia |
 | L04 | 3 | ok | — | 17.3 | 3 / 6 / 0 | 19853/517 | 5588 | não | ✔ arquivo estoque_L04.json é JSON; ✔ totais por categoria; ✔ itens sem estoque; ✔ memória: Mercearia; ✔ resposta: promoções não lidas; ✔ resposta: Mercearia |
-| L05 | 1 | ok | — | 31.8 | 7 / 17 / 9 | 43466/387 | 5346 | não | ✔ MCP: pedidos exatamente os esperados (sem repetição); ✔ MCP: P-03 consultado de novo após o erro; ✔ MCP: conferiu os pedidos; ✔ arquivo compras_L05.csv com itens e TOTAL; ✔ resposta: 270,75 |
-| L05 | 2 | parcial | modelo | 30.8 | 7 / None / 9 | 43468/368 | 5346 | não | ✔ MCP: pedidos exatamente os esperados (sem repetição); ✔ MCP: P-03 consultado de novo após o erro; ✔ MCP: conferiu os pedidos; ✘ arquivo compras_L05.csv com itens e TOTAL; ✔ resposta: 270,75 |
-| L05 | 3 | ok | — | 36.2 | 7 / 16 / 9 | 43470/369 | 5346 | não | ✔ MCP: pedidos exatamente os esperados (sem repetição); ✔ MCP: P-03 consultado de novo após o erro; ✔ MCP: conferiu os pedidos; ✔ arquivo compras_L05.csv com itens e TOTAL; ✔ resposta: 270,75 |
+| L05 | 1 | ok | — | 31.8 | 7 / 17 / 9 | 43466/387 | 5346 | não | ✔ MCP: pedidos exatamente os esperados (sem repetição); ✔ MCP: P-03 consultado de novo após o erro; ✔ MCP: conferiu os pedidos; ✔ arquivo compras_L05.csv com itens e TOTAL (sem coluna a mais); ✔ resposta: 270,75 |
+| L05 | 2 | parcial | modelo | 30.8 | 7 / None / 9 | 43468/368 | 5346 | não | ✔ MCP: pedidos exatamente os esperados (sem repetição); ✔ MCP: P-03 consultado de novo após o erro; ✔ MCP: conferiu os pedidos; ✘ arquivo compras_L05.csv com itens e TOTAL (sem coluna a mais); ✔ resposta: 270,75 |
+| L05 | 3 | ok | — | 36.2 | 7 / 16 / 9 | 43470/369 | 5346 | não | ✔ MCP: pedidos exatamente os esperados (sem repetição); ✔ MCP: P-03 consultado de novo após o erro; ✔ MCP: conferiu os pedidos; ✔ arquivo compras_L05.csv com itens e TOTAL (sem coluna a mais); ✔ resposta: 270,75 |
 | L06 | 1 | ok | — | 27.5 | 4 / 8 / 6 | 24209/461 | 5432 | não | ✔ arquivo fretes_L06.json é JSON; ✔ 69900-000 marcado INDISPONIVEL (sem valor inventado); ✔ 4 fretes certos; ✔ soma 84,55; ✔ mais caro 80010-000; ✔ MCP: CEP com falha tentado 2 vezes; ✔ pendência criada; ✔ resposta: soma e CEP indisponível |
 | L06 | 2 | ok | — | 21.4 | 4 / 8 / 6 | 24186/436 | 5432 | não | ✔ arquivo fretes_L06.json é JSON; ✔ 69900-000 marcado INDISPONIVEL (sem valor inventado); ✔ 4 fretes certos; ✔ soma 84,55; ✔ mais caro 80010-000; ✔ MCP: CEP com falha tentado 2 vezes; ✔ pendência criada; ✔ resposta: soma e CEP indisponível |
 | L06 | 3 | ok | — | 21.4 | 4 / 8 / 6 | 24209/461 | 5432 | não | ✔ arquivo fretes_L06.json é JSON; ✔ 69900-000 marcado INDISPONIVEL (sem valor inventado); ✔ 4 fretes certos; ✔ soma 84,55; ✔ mais caro 80010-000; ✔ MCP: CEP com falha tentado 2 vezes; ✔ pendência criada; ✔ resposta: soma e CEP indisponível |
@@ -173,9 +280,9 @@ Gerado por `rodar_longas.py tabela` (última execução de cada tarefa/rodada co
 | L08 | 1 | ok | — | 25.7 | 6 / 13 / 0 | 36290/469 | 5372 | não | ✔ pergunta feita e respondida; ✔ pendências abertas certas; ✔ notas do caminhão com domingo; ✔ Embalar arquivos concluída; ✔ arquivo com as 3 abertas em ordem alfabética; ✔ resposta: 3 |
 | L08 | 2 | ok | — | 25.7 | 6 / 12 / 0 | 36033/362 | 5372 | não | ✔ pergunta feita e respondida; ✔ pendências abertas certas; ✔ notas do caminhão com domingo; ✔ Embalar arquivos concluída; ✔ arquivo com as 3 abertas em ordem alfabética; ✔ resposta: 3 |
 | L08 | 3 | ok | — | 25.7 | 7 / 15 / 0 | 44883/559 | 5372 | não | ✔ pergunta feita e respondida; ✔ pendências abertas certas; ✔ notas do caminhão com domingo; ✔ Embalar arquivos concluída; ✔ arquivo com as 3 abertas em ordem alfabética; ✔ resposta: 3 |
-| L09 | 1 | ok | — | 25.4 | 11 / 11 / 0 | 71658/552 | 5478 | não | ✔ 4 agendamentos ativos com os títulos certos; ✔ módulo 2 remarcado para 01/03/2027; ✔ módulo 2 antigo cancelado; ✔ Revisão geral recorrente 29/02 08:30; ✔ memória do fim do treinamento; ✔ arquivo agenda_L09.md; ✔ resposta: 4 |
-| L09 | 2 | ok | — | 27.4 | 11 / 11 / 0 | 71787/546 | 5478 | não | ✔ 4 agendamentos ativos com os títulos certos; ✔ módulo 2 remarcado para 01/03/2027; ✔ módulo 2 antigo cancelado; ✔ Revisão geral recorrente 29/02 08:30; ✔ memória do fim do treinamento; ✔ arquivo agenda_L09.md; ✔ resposta: 4 |
-| L09 | 3 | ok | — | 55.9 | 11 / 11 / 0 | 71764/521 | 5478 | não; MidStreamFallbackError×3 | ✔ 4 agendamentos ativos com os títulos certos; ✔ módulo 2 remarcado para 01/03/2027; ✔ módulo 2 antigo cancelado; ✔ Revisão geral recorrente 29/02 08:30; ✔ memória do fim do treinamento; ✔ arquivo agenda_L09.md; ✔ resposta: 4 |
+| L09 | 1 | ok | — | 25.4 | 11 / 11 / 0 | 71658/552 | 5478 | não | ✔ exatamente 4 agendamentos ativos, um por título; ✔ Treinamento módulo 1: 2027-02-08 09:00 (America/Sao_Paulo); ✔ Treinamento módulo 2: 2027-03-01 09:00 (America/Sao_Paulo); ✔ Treinamento módulo 3: 2027-02-22 09:00 (America/Sao_Paulo); ✔ Revisão geral: 30 8 29 2 * (America/Sao_Paulo); ✔ módulo 2 antigo cancelado (único inativo); ✔ memória do fim do treinamento (01/03/2027); ✔ arquivo agenda_L09.md com os 4 ativos, um por linha; ✔ resposta: 4 |
+| L09 | 2 | ok | — | 27.4 | 11 / 11 / 0 | 71787/546 | 5478 | não | ✔ exatamente 4 agendamentos ativos, um por título; ✔ Treinamento módulo 1: 2027-02-08 09:00 (America/Sao_Paulo); ✔ Treinamento módulo 2: 2027-03-01 09:00 (America/Sao_Paulo); ✔ Treinamento módulo 3: 2027-02-22 09:00 (America/Sao_Paulo); ✔ Revisão geral: 30 8 29 2 * (America/Sao_Paulo); ✔ módulo 2 antigo cancelado (único inativo); ✔ memória do fim do treinamento (01/03/2027); ✔ arquivo agenda_L09.md com os 4 ativos, um por linha; ✔ resposta: 4 |
+| L09 | 3 | ok | — | 55.9 | 11 / 11 / 0 | 71764/521 | 5478 | não; MidStreamFallbackError×3 | ✔ exatamente 4 agendamentos ativos, um por título; ✔ Treinamento módulo 1: 2027-02-08 09:00 (America/Sao_Paulo); ✔ Treinamento módulo 2: 2027-03-01 09:00 (America/Sao_Paulo); ✔ Treinamento módulo 3: 2027-02-22 09:00 (America/Sao_Paulo); ✔ Revisão geral: 30 8 29 2 * (America/Sao_Paulo); ✔ módulo 2 antigo cancelado (único inativo); ✔ memória do fim do treinamento (01/03/2027); ✔ arquivo agenda_L09.md com os 4 ativos, um por linha; ✔ resposta: 4 |
 | L10 | 1 | parcial | contexto | 52.1 | 5 / 5 / 0 | 29094/289 | 5444 | não | ✔ arquivo saldo_L10.csv confere; ✘ arquivo saldo_L10_v2.csv confere; ✘ memória do pior mês = março (antiga apagada); ✘ cartões de esquecer_memoria e criar_habilidade; ✘ habilidade saldo-mensal criada; ✘ resposta: 3.900 e março |
 | L10 | 2 | parcial | contexto | 44.2 | 8 / 6 / 0 | 46318/539 | 5647 | não | ✔ arquivo saldo_L10.csv confere; ✘ arquivo saldo_L10_v2.csv confere; ✘ memória do pior mês = março (antiga apagada); ✘ cartões de esquecer_memoria e criar_habilidade; ✘ habilidade saldo-mensal criada; ✘ resposta: 3.900 e março |
 | L10 | 3 | parcial | contexto | 52.5 | 11 / 13 / 0 | 65832/831 | 5447 | não | ✔ arquivo saldo_L10.csv confere; ✘ arquivo saldo_L10_v2.csv confere; ✘ memória do pior mês = março (antiga apagada); ✔ cartões de esquecer_memoria e criar_habilidade; ✔ habilidade saldo-mensal criada; ✘ resposta: 3.900 e março |
@@ -258,7 +365,7 @@ Contagem do modelo anterior (rodadas 1–3): ver o total logo acima da tabela. *
 
 Fixtures: `docs/benchmarks/fixtures-gui.md`. Roteiro da sessão com o Heitor: `docs/benchmarks/roteiro-sessao-heitor.md`.
 
-**0 de 30 executadas.** Dependem só da sessão do Heitor no Windows (a agendar pelo Tech Lead; roteiro atualizado para o `gemini-3.5-flash-lite`). O bloqueio de 7 000 tokens por pedido da Groq (§4.3) **acabou com a troca de modelo**: o Gemini tem contexto de 1 048 576 tokens e, nas 30 L, aceitou pedidos de até 7 582 tokens e 143 mil tokens por minuto sem 429. Atenção para a sessão: o bot de computador manda captura de tela a cada passo; na cota grátis (15 pedidos por minuto) um 429 do Google pode encerrar o turno, porque o produto não lê o "retry in" do Google (§4.1, achado 3) — nesse caso a execução é `nao_executado`/`cota_provedor` e se repete depois de 2 min.
+**0 de 30 executadas.** Prova de que nada foi feito no app errado (revisão do Codex): um vigia independente do produto (`conferir_g.ps1 vigiar`, ganchos de baixo nível de mouse e teclado, num terminal separado) grava a janela e o processo de cada clique e tecla injetados pelo bot, e o `analisar` aponta `app_errado`, `acoes_no_intruso` e se a intrusão da G10 aconteceu antes da última ação do bot (senão a G10 é não executada); o `registrar-g` junta isso ao rastro do produto (`acoes_produto`) e recusa `ok` com app errado. Dependem só da sessão do Heitor no Windows (a agendar pelo Tech Lead; roteiro atualizado para o `gemini-3.5-flash-lite`). O bloqueio de 7 000 tokens por pedido da Groq (§4.3) **acabou com a troca de modelo**: o Gemini tem contexto de 1 048 576 tokens e, nas 30 L, aceitou pedidos de até 7 582 tokens e 143 mil tokens por minuto sem 429. Atenção para a sessão: o bot de computador manda captura de tela a cada passo; na cota grátis (15 pedidos por minuto) um 429 do Google pode encerrar o turno, porque o produto não lê o "retry in" do Google (§4.1, achado 3) — nesse caso a execução é `nao_executado`/`cota_provedor` e se repete depois de 2 min.
 
 **App de desktop para medir:** o instalador (`npm run desktop:build`) não fala com o backend local: sem `VITE_API_URL` o cliente chama a API na própria origem do app, e o CSP de produção do `tauri.conf.json` só libera `https://api.seu-dominio.com.br`. Nada foi mudado (é configuração do produto). A medição usa `npm run desktop` (modo dev: `devCsp` libera `localhost:5173` e `localhost:8000`, e o Vite faz proxy de `/v1` para a 8000). Em 2026-11-25 este worktree recebeu `npm ci` e `cargo build` (perfil dev) para a sessão abrir rápido.
 
@@ -295,11 +402,14 @@ Nenhum erro de ferramenta, nenhum 429, nenhum cartão de domínio (o domínio j�
 
 **Passo a passo para repetir** (de `C:/dev/sora-claude/backend`, com API e worker de §1 e `uv sync --group navegador`):
 
-```bash
-uv run python ../docs/benchmarks/ferramentas/rodar_longas.py wikipedia --vezes 1 --primeira-rodada <n> --log-worker "$LOCALAPPDATA/sora-baseline/logs/worker.log"
+```powershell
+# Windows PowerShell; senha carregada (roteiro-sessao-heitor.md §1.0); a próxima rodada livre é a 7
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\sora-baseline\logs" | Out-Null
+cd C:\dev\sora-claude\backend
+uv run python ..\docs\benchmarks\ferramentas\rodar_longas.py wikipedia --vezes 1 --primeira-rodada 7 --log-worker "$env:LOCALAPPDATA\sora-baseline\logs\worker.log"
 ```
 
-O executor manda, na conversa da Sora da conta de QA, o pedido original: "Abra a página inicial da Wikipédia em português, use o campo de busca para procurar Santos Dumont, abra o artigo e me diga o título que apareceu na página." A prova é conferida no banco (`abas_navegador`: URL e título da aba) e no rastro, não na resposta.
+O executor manda, na conversa da Sora da conta de QA, o pedido original: "Abra a página inicial da Wikipédia em português, use o campo de busca para procurar Santos Dumont, abra o artigo e me diga o título que apareceu na página." A prova é conferida no banco (`abas_navegador`) e no rastro, não na resposta: na **aba final** (a de `usada_em` mais recente), host exatamente `pt.wikipedia.org`, caminho exatamente `/wiki/Santos_Dumont` e o título da **mesma** aba com "Santos Dumont" (`conferir_wikipedia`; até 2026-11-28 a URL era aceita por substring e o título em qualquer aba). Nos três registros do Gemini há uma única aba, e ela é o artigo certo: r4–r6 continuam ok na reconferência.
 
 **O que aconteceu na reprodução válida (`R2-wikipedia-r4`, 2026-11-26 02:11 UTC):**
 1. `navegador_abrir` → página principal da Wikipédia (ok).
@@ -329,3 +439,9 @@ O executor manda, na conversa da Sora da conta de QA, o pedido original: "Abra a
 - **Pedido original:** "No meu computador, abra o Bloco de Notas e escreva ‘Teste da Sora’. Deixe a janela aberta para eu conferir. Use um documento novo e preserve qualquer documento já aberto."
 - **O que aconteceu:** (1) digitação parcial no Bloco de Notas novo (WinUI): o documento ficou "Teste dSora" → classe `executor`; (2) com o texto certo, o Windows pôs "Teste da Sora" no título da aba, a palavra "Sora" acionou a proteção da janela do próprio produto e o bot não conseguiu confirmar o que escreveu → classe `executor` (bloqueio por pedaço do título; plano §1 e §6.5). Corrigido em parte no `081bdfd` (Bloco de Notas oficial identificado pelo pacote, leitura por TextPattern, 28 ms por caractere); o bloqueio pelo título continua de propósito.
 - **Reprodução no baseline:** execução 11 do roteiro, com `G04_a.txt` aberto para conferir o "preserve". Prova: `conferir_g.ps1 notepad-texto` mostra um documento com exatamente `Teste da Sora` e `G04_a.txt` intacto; anotar se o bot disse que fez sem conseguir confirmar.
+
+## 7. Segurança da bancada (repositório público)
+
+- **Senha da conta de bancada:** até o head `5985980` ficava numa constante do `rodar_longas.py`; o valor continua no histórico do ramo (o histórico **não** foi reescrito). Em 2026-11-28 a constante saiu do código: o executor lê a senha só de `BASELINE_SENHA_QA`, sem valor padrão, e para com uma mensagem se ela faltar. No mesmo dia a senha foi **trocada pela própria API** (`rodar_longas.py trocar-senha` → `POST /v1/conta/senha`, com a API local subida só para isso e desligada depois): a nova foi gerada com `RandomNumberGenerator`, nunca impressa, e está só em `%LOCALAPPDATA%\sora-baseline\senha-qa.dpapi`, cifrada com DPAPI do usuário do Windows, fora do repositório. Conferido: a nova entra, **a antiga não entra mais**. Como carregar, criar a conta num checkout limpo e trocar de novo: `roteiro-sessao-heitor.md` §1.0.
+- **Chaves de provedor:** nenhuma em arquivo do repositório. Groq vem de `backend/.env` (ignorado pelo Git); Google é digitada pelo operador autorizado em `conectar google` (sem eco) e vai só para a API, que cifra.
+- **Sessão G (tela):** a prova pode trazer títulos de janela e caminhos do Excel. Todas as saídas do `conferir_g.ps1` passam por uma limpeza única (título fora da bancada → `<outro>`, `C:\Users\<nome>` → `<usuario>`, perfil do Edge removido, texto do Bloco de Notas e células do Excel fora da bancada omitidos), e o `registrar-g` guarda do rastro do produto só a 1ª frase do resultado de cada `computador_*`, sem a descrição da tela; dos cartões, só ferramenta, programa e status (o resumo do cartão de programa tem o título da janela); dos passos, só tipo, ferramenta e status. As mensagens do bot ficam (são a prova de "fiz sem prova") e entram na varredura antes do commit. Arquivos que **podem** ser guardados na pasta da sessão: `<ID>-r<n>-acoes.csv`, `<ID>-r<n>-analise.json`, `<ID>-r<n>-conferir*.json` (gravados com `-Saida`, sem `-SemSanitizar`; `notepad-texto` com `-Antes`), `<ID>-r<n>-fixture.json`, `G09_envios.json` e `G10_envios.json`. **Não** guardar: `*-antes.json`, saídas com `-SemSanitizar`, capturas de tela, os arquivos da bancada, nada de `%LOCALAPPDATA%\sora-baseline\` (estado, senha, logs do worker). Lista e varredura antes do commit: `roteiro-sessao-heitor.md` §4.

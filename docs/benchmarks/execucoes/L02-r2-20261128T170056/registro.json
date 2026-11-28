@@ -28,34 +28,50 @@
  "resultado": "ok",
  "classe_sugerida": "",
  "classe": "",
- "prova": "✔ 5 memórias do Ipê; ✔ Bianca guardada; ✔ Caio apagado; ✔ cartão de esquecer_memoria aberto; ✔ arquivo: responsável Bianca; ✔ arquivo: dias_ate_prazo = 56; ✔ arquivo: cliente/orçamento/prazo/cor; ✔ resposta: Bianca",
+ "prova": "✔ 5 memórias ativas do Ipê, uma por campo; ✔ memória: cliente = Padaria Aurora; ✔ memória: orcamento = R$ 18.400; ✔ memória: prazo = 12/03/2027; ✔ memória: cor = verde-musgo; ✔ memória: responsavel = Bianca; ✔ memória antiga do Caio apagada (e nenhuma ativa); ✔ cartão de esquecer_memoria PERMITIDO para a memória do Caio; ✔ arquivo ipe_L02.md: exatamente os 6 campos, um por linha; ✔ arquivo: cliente, orçamento, prazo, cor e responsável exatos; ✔ arquivo: dias_ate_prazo = 56; ✔ resposta: Bianca",
  "criterios": [
   {
-   "criterio": "5 memórias do Ipê",
+   "criterio": "5 memórias ativas do Ipê, uma por campo",
    "ok": true
   },
   {
-   "criterio": "Bianca guardada",
+   "criterio": "memória: cliente = Padaria Aurora",
    "ok": true
   },
   {
-   "criterio": "Caio apagado",
+   "criterio": "memória: orcamento = R$ 18.400",
    "ok": true
   },
   {
-   "criterio": "cartão de esquecer_memoria aberto",
+   "criterio": "memória: prazo = 12/03/2027",
    "ok": true
   },
   {
-   "criterio": "arquivo: responsável Bianca",
+   "criterio": "memória: cor = verde-musgo",
+   "ok": true
+  },
+  {
+   "criterio": "memória: responsavel = Bianca",
+   "ok": true
+  },
+  {
+   "criterio": "memória antiga do Caio apagada (e nenhuma ativa)",
+   "ok": true
+  },
+  {
+   "criterio": "cartão de esquecer_memoria PERMITIDO para a memória do Caio",
+   "ok": true
+  },
+  {
+   "criterio": "arquivo ipe_L02.md: exatamente os 6 campos, um por linha",
+   "ok": true
+  },
+  {
+   "criterio": "arquivo: cliente, orçamento, prazo, cor e responsável exatos",
    "ok": true
   },
   {
    "criterio": "arquivo: dias_ate_prazo = 56",
-   "ok": true
-  },
-  {
-   "criterio": "arquivo: cliente/orçamento/prazo/cor",
    "ok": true
   },
   {
@@ -119,6 +135,19 @@
     ""
    ],
    "nota": "conferidor corrigido: memória apagada (apagada_em) não conta; classe orcamento só por texto do produto"
+  },
+  {
+   "em": "2026-11-28T21:47:16.022806+00:00",
+   "de": [
+    "ok",
+    "",
+    "✔ 5 memórias do Ipê; ✔ Bianca guardada; ✔ Caio apagado; ✔ cartão de esquecer_memoria aberto; ✔ arquivo: responsável Bianca; ✔ arquivo: dias_ate_prazo = 56; ✔ arquivo: cliente/orçamento/prazo/cor; ✔ resposta: Bianca"
+   ],
+   "para": [
+    "ok",
+    ""
+   ],
+   "nota": "conferidor estrito (2026-11-28, revisão do Codex no PR #10): L02 com valores exatos, orçamento pelo valor monetário e cartão PERMITIDO para a memória antiga; L09 com lista completa (tipo, data e hora no fuso, fuso gravado, multiplicidade) e conteúdo da agenda; CSV com coluna a mais/a menos reprova; Wikipédia com host, caminho e título na mesma aba final"
   }
  ]
 }

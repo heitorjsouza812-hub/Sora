@@ -129,6 +129,7 @@
  },
  "memorias": [
   {
+   "id": "c7db3b56-0d10-4b19-8cbc-3f81f25e5bc3",
    "conteudo": "Treinamento L09 termina em 01/03/2027"
   }
  ],
@@ -178,6 +179,7 @@
  "habilidades": [],
  "aprovacoes": [],
  "perguntas": [],
+ "memorias_apagadas": [],
  "mcp": {
   "pedidos": [],
   "enviados": [],

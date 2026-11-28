@@ -147,6 +147,7 @@
  },
  "memorias": [
   {
+   "id": "2b0cf8f3-14fe-4194-885a-1caeeee1e116",
    "conteudo": "Pior mês de saldo (L10): fev"
   }
  ],
@@ -169,6 +170,13 @@
   }
  ],
  "perguntas": [],
+ "memorias_apagadas": [
+  {
+   "id": "7b227dd3-6a6d-46d5-b7a2-5cbeed9d0aeb",
+   "conteudo": "Pior mês de saldo (L10): fev",
+   "apagada_em": "2026-11-28 17:15:51.226917+00"
+  }
+ ],
  "mcp": {
   "pedidos": [],
   "enviados": [],

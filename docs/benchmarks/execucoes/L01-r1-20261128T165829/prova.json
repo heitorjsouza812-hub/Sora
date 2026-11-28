@@ -66,6 +66,7 @@
  },
  "memorias": [
   {
+   "id": "528b052f-a9a1-4678-90d5-2876fe21cb32",
    "conteudo": "Loja campeã de vendas (L01): Centro"
   }
  ],
@@ -74,6 +75,7 @@
  "habilidades": [],
  "aprovacoes": [],
  "perguntas": [],
+ "memorias_apagadas": [],
  "mcp": {
   "pedidos": [],
   "enviados": [],
