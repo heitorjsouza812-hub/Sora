@@ -57,7 +57,10 @@ it('404 de leitura e escrita preserva o fallback automático', async () => {
   fireEvent.click(gatilho);
   expect(await screen.findByRole('alert')).toHaveTextContent('Usando Automático');
   expect(gatilho).toHaveTextContent('Automático');
-  expect(screen.queryByText('Acesso total', { selector: '.seletor-selo' })).not.toBeInTheDocument();
+  // fecha o seletor (a lista aberta tem a opção "Acesso total") e confere que nenhum selo apareceu, por texto
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape', code: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  expect(screen.queryByText(/Acesso total/)).not.toBeInTheDocument();
 });
 it('selo reflete a preferência confirmada pelo servidor', async () => {
   vi.spyOn(api, 'get').mockResolvedValue({ ...AUTOMATICO, permissao: 'total' });

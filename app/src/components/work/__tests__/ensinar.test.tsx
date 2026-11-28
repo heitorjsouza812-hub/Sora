@@ -44,6 +44,8 @@ describe('Ensinar uma tarefa', () => {
   });
 
   it('cancelar desliga a gravação', async () => {
+    // Mesma regra do teste acima: durante a gravação o backend responde gravando:true na releitura de 2 s.
+    api.verGravacao.mockResolvedValueOnce({ gravando: false, passos: [] }).mockResolvedValue({ gravando: true, passos: [] });
     const user = userEvent.setup();
     render(<EnsinarTarefa abaId="a1" assumida />);
     await user.click(screen.getByRole('button', { name: 'Ensinar esta tarefa' }));
