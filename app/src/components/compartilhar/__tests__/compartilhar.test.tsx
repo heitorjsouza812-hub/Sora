@@ -36,7 +36,7 @@ beforeEach(() => { vi.clearAllMocks(); sessao.estado = 'logado'; });
 
 describe('Compartilhar bot', () => {
   it('cria o link com as opções escolhidas e para de compartilhar', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     api.compartilharBot.mockResolvedValue(LINK);
     render(<CompartilharBot botId="b1" nome="Nina" aberto aoFechar={vi.fn()} />);
     expect(await screen.findByText('Este bot ainda não tem link.')).toBeInTheDocument();
