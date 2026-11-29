@@ -1,6 +1,6 @@
 ## Fase 0 do plano de correções — G0 (2026-11-28)
 
-O código da Fase 0 está todo no `onda3`, com o CI de 4 jobs obrigatórios e o `onda3` e a `main` protegidas. Entraram a 0.3 (MCP sem cartão com mais de 20 ferramentas) e a 0.4 (19 casos de ponta a ponta, 20/20 e 0 pulados), além da baseline das 30 tarefas longas (Gemini `gemini-3.5-flash-lite` grátis: 19/30). Faltam a sessão de tela G01–G10 com o Heitor no Windows e o ok dele para o merge `onda3 → main`. Achado que bloqueia o Gate: um envio com o destino citado no pedido sai sem cartão (decisão de 2026-11-29: todo envio abre cartão), e é a primeira tarefa da Fase 1. Relatório em [log de 28 de novembro](2026-11-28.md).
+O código da Fase 0 está todo no `onda3`, com o CI de 4 jobs obrigatórios e o `onda3` e a `main` protegidas. Entraram a 0.3 (MCP sem cartão com mais de 20 ferramentas) e a 0.4 (19 casos de ponta a ponta, 20/20 e 0 pulados), além da baseline das 30 tarefas longas (Gemini `gemini-3.5-flash-lite` grátis: 19/30). Faltam a sessão de tela G01–G10 com o Heitor no Windows e o ok dele para o merge `onda3 → main`. Achado que bloqueia o Gate: um envio com o destino citado no pedido sai sem cartão (decisão de 2026-11-28, 23h18 em Brasília: todo envio abre cartão), e é a primeira tarefa da Fase 1. Relatório em [log de 28 de novembro](2026-11-28.md).
 
 ## Plano de correções antes do DSH (2026-11-25)
 
