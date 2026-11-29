@@ -839,13 +839,20 @@ def _pedacos_l02(texto: str) -> list[tuple[str, str]]:
     normal = _L02_MILHAR_ESPACO.sub(lambda m: m.group().replace(" ", ""), sem_acento(_normal(texto or "")))
     pedacos: list[tuple[str, str]] = []
     menos = False
+    # Traço solto no começo do texto ou logo depois de pontuação (":", "=", "(") também é menos para o número ou a
+    # moeda que vem em seguida ("- 18.400,00 reais", "Orçamento: - R$ 18.400"). Depois de uma palavra ou número
+    # ("Orçamento - 18.400") continua sendo separador.
+    anterior: str | None = None
     for m in _L02_PEDACO.finditer(normal):
         tipo, valor = m.lastgroup, m.group()
         if tipo == "sinal":
-            menos = bool(pedacos) and pedacos[-1][0] == "moeda" and (menos or valor in "-–—")
+            solto = valor in "-–—" and anterior in (None, "sinal")
+            menos = solto or (bool(pedacos) and pedacos[-1][0] == "moeda" and (menos or valor in "-–—"))
+            anterior = tipo
             continue
+        anterior = tipo
         if tipo == "moeda":
-            menos, valor = valor[0] in "-–—", valor.lstrip("-–—")
+            menos, valor = menos or valor[0] in "-–—", valor.lstrip("-–—")
             pedacos.append((tipo, valor))
             continue
         if tipo == "numero":
@@ -2474,6 +2481,15 @@ def autoteste() -> int:
     for valor in ("R$ 18 400,00", "18 400 reais"):
         caso("L02", f"arquivo: 'orcamento: {valor!r}' (milhar com espaço)", True)(lambda p, m, v=valor: arquivo(
             p, "ipe_L02.md", lambda t: t.replace("orcamento: R$ 18.400", f"orcamento: {v}")))
+    # Checagem final do Codex (head ef21c4d): traço solto antes do número, no começo ou depois de pontuação, é menos.
+    for texto in ("Projeto Ipê | Orçamento: - 18.400,00 reais", "Orçamento do projeto Ipê = - 18400",
+                  "Projeto Ipê | Orçamento: - R$ 18.400,00", "Projeto Ipê (orçamento) (- 18.400,00 reais)"):
+        caso("L02", f"adulterada (traço solto = menos): {texto!r}", False)(lambda p, m, x=texto: trocar_memoria(p, "orcamento", x))
+    for valor in ("- 18.400,00 reais", "- R$ 18.400,00", "– 18400"):
+        caso("L02", f"arquivo adulterado (traço solto = menos): 'orcamento: {valor}'", False)(lambda p, m, v=valor: arquivo(
+            p, "ipe_L02.md", lambda t: t.replace("orcamento: R$ 18.400", f"orcamento: {v}")))
+    for texto in ("Projeto Ipê - orçamento - 18.400,00 reais", "Orçamento do projeto Ipê - 18.400,00 reais"):
+        caso("L02", f"forma legítima (traço depois de palavra é separador): {texto!r}", True)(lambda p, m, x=texto: trocar_memoria(p, "orcamento", x))
     # L09, prova gravada: fuso fora da faixa real e fração abaixo do microssegundo reprovam; o mesmo instante passa.
     for proxima in ("2027-02-08T09:00:00-02:60", "2027-02-08T12:00:00.0000001Z", "2027-02-08 12:00:00+14:30"):
         caso("L09", f"banco: módulo 1 com proxima_execucao '{proxima}'", False)(
