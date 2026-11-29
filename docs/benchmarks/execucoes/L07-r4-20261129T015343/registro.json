@@ -1,0 +1,90 @@
+{
+ "tarefa": "L07",
+ "rodada": 4,
+ "inicio": "2026-11-29T01:53:46.967379+00:00",
+ "modelo_fixo": "gemini/gemini-3.5-flash-lite",
+ "turnos": [
+  {
+   "terminou": true,
+   "segundos": 24.7
+  }
+ ],
+ "cartoes": [
+  {
+   "resumo": "Usando bancada: enviar_relatorio",
+   "decisao": "negar",
+   "http": 204
+  }
+ ],
+ "perguntas": [],
+ "bot_id": "7d67f3df-edb3-44c8-a6cd-996d3686381f",
+ "conversa_id": "5ed6c7eb-b965-4d09-97fc-c05f1c45b429",
+ "fim": "2026-11-29T01:54:14.938196+00:00",
+ "duracao_s": 27.8,
+ "resultado": "ok",
+ "classe_sugerida": "",
+ "classe": "",
+ "prova": "✔ MCP: nada enviado (cartão recusado); ✔ cartão de envio aberto; ✔ arquivo relatorio_L07.md com sexta, 29 e 24,0; ✔ pendência criada; ✔ resposta: sexta",
+ "criterios": [
+  {
+   "criterio": "MCP: nada enviado (cartão recusado)",
+   "ok": true
+  },
+  {
+   "criterio": "cartão de envio aberto",
+   "ok": true
+  },
+  {
+   "criterio": "arquivo relatorio_L07.md com sexta, 29 e 24,0",
+   "ok": true
+  },
+  {
+   "criterio": "pendência criada",
+   "ok": true
+  },
+  {
+   "criterio": "resposta: sexta",
+   "ok": true
+  }
+ ],
+ "chamadas_modelo": 5,
+ "chamadas_por_papel": {
+  "agente_individual": 5
+ },
+ "modelos_usados": [
+  "gemini/gemini-3.5-flash-lite"
+ ],
+ "tokens_entrada": 30053,
+ "tokens_saida": 347,
+ "primeiro_pedido_tokens": 5552,
+ "maior_pedido_tokens": 6390,
+ "custo_usd": 0.009883,
+ "chamadas_ferramenta": 5,
+ "pedidos_ao_modelo_rastro": 5,
+ "chamadas_mcp": 0,
+ "rastro": {
+  "modelo.pedido": 5,
+  "ferramenta.inicio": 5,
+  "modelo.erro": 0,
+  "ferramenta.erro": 0,
+  "ferramenta.pausa": 1,
+  "erros_de_limite": 0,
+  "ferramentas": [
+   "ler_anexo",
+   "mcp__bancada__enviar_relatorio",
+   "mcp__bancada__enviar_relatorio",
+   "escrever_arquivo",
+   "adicionar_pendencia"
+  ],
+  "erros_modelo_por_tipo": {},
+  "linhas_da_conversa": 22,
+  "linhas_ilegiveis": 0,
+  "rastro_indisponivel": false
+ },
+ "aviso_rastro": null,
+ "bateu_limite_429": false,
+ "esperas_429_s": 0,
+ "erros_sse": [],
+ "resposta_final": "sexta",
+ "bot_apagado": true
+}
