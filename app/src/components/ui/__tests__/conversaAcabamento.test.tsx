@@ -35,14 +35,15 @@ describe('conversa: envio e carga sob demanda', () => {
   expect(screen.queryByRole('button', { name: 'Boa resposta' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Resposta ruim' })).toBeNull();
  });
- it('Enter mostra a bolha e Enviando antes de o POST resolver, sem esperar 100 ms', async () => {
+ it('Enter mostra a bolha e Enviando no mesmo tique, antes de o POST resolver', async () => {
   preparar(); mock.post.mockReturnValue(new Promise(() => {})); render(<Chat />);
   const campo = screen.getByRole('textbox', { name: 'Mensagem' });
   fireEvent.change(campo, { target: { value: 'Pesquisar agora' } });
-  const inicio = performance.now(); fireEvent.keyDown(campo, { key: 'Enter', code: 'Enter' });
+  // As duas consultas são síncronas logo depois do Enter e o POST nunca resolve: provam que nada espera a resposta.
+  // (O antigo limite de 100 ms de relógio media desempenho, não comportamento, e falhava no runner lento.)
+  fireEvent.keyDown(campo, { key: 'Enter', code: 'Enter' });
   expect(screen.getByText('Pesquisar agora', { selector: '.user-message' })).toBeTruthy();
   expect(screen.getByText('Enviando…')).toBeTruthy();
-  expect(performance.now() - inicio).toBeLessThan(100);
   await act(async () => {});
  });
  it('falha mantém a pergunta e permite tentar de novo sem duplicar', async () => {

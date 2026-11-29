@@ -80,7 +80,7 @@ describe('grupo com menos de 2 bots (B3)', () => {
     expect(screen.queryByLabelText(/Mensagem para o grupo/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Adicionar bots' }));
     const dialogo = await screen.findByRole('dialog', { name: 'Bots do grupo' });
-    fireEvent.click(within(dialogo).getByLabelText(/Nina/));
+    fireEvent.click(await within(dialogo).findByLabelText(/Nina/)); // a lista vem de listarBots, à parte
     fireEvent.click(within(dialogo).getByRole('button', { name: 'Salvar bots' }));
     await waitFor(() => expect(api.definirMembrosDoGrupo).toHaveBeenCalledWith('g1', ['b1', 'b3']));
     expect(await screen.findByLabelText(/Mensagem para o grupo/)).toBeTruthy();
@@ -101,7 +101,7 @@ describe('gerir o grupo', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Menu do grupo' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Gerir bots' }));
     const dialogo = await screen.findByRole('dialog', { name: 'Bots do grupo' });
-    fireEvent.click(within(dialogo).getByLabelText(/Luna/));
+    fireEvent.click(await within(dialogo).findByLabelText(/Luna/)); // a lista vem de listarBots, à parte
     expect((within(dialogo).getByRole('button', { name: 'Salvar bots' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -122,8 +122,9 @@ describe('gerir o grupo', () => {
     abrir();
     const tarefas = await screen.findByRole('region', { name: 'Tarefas do grupo' });
     expect(within(tarefas).getByText('Parada')).toBeTruthy();
-    fireEvent.click(within(tarefas).getByRole('button', { name: 'Reatribuir' }));
-    fireEvent.change(within(tarefas).getByLabelText(/Passar a tarefa de Atlas para/), { target: { value: 'b2' } });
+    // Reatribuir e o nome do dono dependem dos bots (listarBots), que chegam à parte das tarefas
+    fireEvent.click(await within(tarefas).findByRole('button', { name: 'Reatribuir' }));
+    fireEvent.change(await within(tarefas).findByLabelText(/Passar a tarefa de Atlas para/), { target: { value: 'b2' } });
     fireEvent.click(within(tarefas).getByRole('button', { name: 'Passar tarefa' }));
     await waitFor(() => expect(api.reatribuirTarefaGrupo).toHaveBeenCalledWith('t1', 'b2'));
     // reatribuída, a tarefa volta para a fila e sai desta lista (quem trabalha aparece na faixa de trabalho)

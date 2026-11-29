@@ -135,11 +135,15 @@ describe('Configurações → Computador no app de desktop', () => {
     const parar = iniciarPontePc();
     render(<ComputadorPC />);
     const atlas = await screen.findByRole('switch', { name: 'Atlas pode usar este computador' });
+    // os bots chegam na hora; o switch só habilita quando a ponte entrega o estado local
+    await waitFor(() => expect(atlas).toHaveProperty('disabled', false));
     expect(atlas).not.toBeChecked();
     // Ligar a Luna (sem a ferramenta) grava a ferramenta no bot antes de autorizar, sem perder as outras.
     f.api.patch.mockResolvedValue({});
     f.autorizar.mockResolvedValueOnce({ ...LOCAL, autorizados: ['b2'] });
-    fireEvent.click(screen.getByRole('switch', { name: 'Luna pode usar este computador' }));
+    const luna = screen.getByRole('switch', { name: 'Luna pode usar este computador' });
+    await waitFor(() => expect(luna).toHaveProperty('disabled', false));
+    fireEvent.click(luna);
     await waitFor(() => expect(f.autorizar).toHaveBeenCalledWith('b2', true));
     expect(f.api.patch).toHaveBeenCalledWith('/v1/agentes/b2', { ferramentas: ['falar', 'perguntar', 'buscar_web', 'navegador_abrir', 'computador_observar', 'computador_agir'] });
     expect(f.api.patch.mock.invocationCallOrder[0]).toBeLessThan(f.autorizar.mock.invocationCallOrder[0]);

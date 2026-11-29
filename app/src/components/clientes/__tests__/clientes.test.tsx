@@ -122,6 +122,8 @@ describe('canais da empresa', () => {
     expect(screen.getByRole('heading', { name: 'Para aprovar (1)' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Usar a nova' }));
     await waitFor(() => expect(resolver).toHaveBeenCalledWith('k1', 0));
+    // Depois de resolver, a lista é relida: o botão some por um instante e volta habilitado.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Manter a atual' })).toHaveProperty('disabled', false));
     fireEvent.click(screen.getByRole('button', { name: 'Manter a atual' }));
     await waitFor(() => expect(resolver).toHaveBeenCalledWith('k1', null));
     await waitFor(() => expect(listar.mock.calls.length).toBeGreaterThan(2));
@@ -140,6 +142,8 @@ describe('canais da empresa', () => {
     expect(screen.getAllByRole('button', { name: 'Aprovar' })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Aprovar' }));
     await waitFor(() => expect(aprovar).toHaveBeenCalledWith('k2'));
+    // Aprovar relê a lista: espera o cartão do Frete voltar e sair de "ocupado" antes de descartar.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Aprovar' })).toHaveProperty('disabled', false));
     fireEvent.click(screen.getAllByRole('button', { name: 'Descartar' })[0]);
     fireEvent.click(await screen.findByRole('button', { name: 'Confirmar descarte' }));
     await waitFor(() => expect(apagar).toHaveBeenCalledWith('k2'));

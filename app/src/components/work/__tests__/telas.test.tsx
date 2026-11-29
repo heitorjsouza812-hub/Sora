@@ -141,7 +141,9 @@ describe('navegador ao vivo', () => {
     post.mockImplementation(async (u: string) => u.endsWith('/assumir') ? aba(true) : u.endsWith('/devolver') ? aba(false) : { enviado: true });
     render(<TelasDoBot agenteId="a1" usaComputador={false} />);
     fireEvent.click(screen.getByRole('button', { name: 'Assumir a aba' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Devolver ao bot' }));
+    // o rótulo troca (store síncrona) antes de o finally soltar o "ocupado": espera o botão habilitar
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Devolver ao bot' })).toHaveProperty('disabled', false));
+    fireEvent.click(screen.getByRole('button', { name: 'Devolver ao bot' }));
     expect(await screen.findByText(/bot retoma na próxima ação/)).toBeTruthy();
     expect(post).toHaveBeenCalledWith('/v1/navegador/abas/x/devolver');
   });

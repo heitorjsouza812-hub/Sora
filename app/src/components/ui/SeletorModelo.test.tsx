@@ -52,8 +52,15 @@ it('404 de leitura e escrita preserva o fallback automático', async () => {
   expect(await gravarPreferencias('/v1/conversas/c/preferencias', AUTOMATICO)).toBeNull();
   render(<PreferenciasDaConversa conversaId="c"><SeletorModelo /><SeloAcessoTotal /></PreferenciasDaConversa>);
   await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
-  expect(screen.getByRole('button', { name: 'Automático' })).toBeInTheDocument();
-  expect(screen.queryByText('Acesso total')).not.toBeInTheDocument();
+  const gatilho = screen.getByRole('button', { name: 'Automático' });
+  // o 404 só é aplicado depois da leitura: espera o aviso do fallback antes de conferir
+  fireEvent.click(gatilho);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Usando Automático');
+  expect(gatilho).toHaveTextContent('Automático');
+  // fecha o seletor (a lista aberta tem a opção "Acesso total") e confere que nenhum selo apareceu, por texto
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape', code: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  expect(screen.queryByText(/Acesso total/)).not.toBeInTheDocument();
 });
 it('selo reflete a preferência confirmada pelo servidor', async () => {
   vi.spyOn(api, 'get').mockResolvedValue({ ...AUTOMATICO, permissao: 'total' });

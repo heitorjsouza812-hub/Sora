@@ -36,9 +36,12 @@ describe('Agenda das rotinas', () => {
   });
 
   it('clicar num dia futuro cria rotina toda semana nesse dia, com o bot escolhido', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(<AgendaRotinas />);
-    await user.click(await screen.findByRole('gridcell', { name: /sábado, 21 de novembro/i }));
+    // mesma célula pelo aria-label, sem calcular o nome acessível das 42 células
+    const sabado = await screen.findByLabelText(/sábado, 21 de novembro/i);
+    expect(sabado).toHaveAttribute('role', 'gridcell');
+    await user.click(sabado);
     const form = screen.getByRole('form', { name: 'Nova rotina neste dia' });
     await user.type(within(form).getByLabelText('Título da rotina'), 'Backup');
     await user.type(within(form).getByLabelText('O que fazer'), 'Faça o backup.');
@@ -49,7 +52,7 @@ describe('Agenda das rotinas', () => {
     await user.click(within(form).getByRole('button', { name: 'Criar rotina' }));
     await waitFor(() => expect(pecas.criarRotina).toHaveBeenCalled());
     expect(pecas.criarRotina.mock.calls[0][0]).toMatchObject({ titulo: 'Backup', pedido: 'Faça o backup.', cron: '30 7 * * 6', agente_id: 'b1' });
-    expect(api.obterAgenda).toHaveBeenCalledTimes(2); // recarrega depois de criar
+    await waitFor(() => expect(api.obterAgenda).toHaveBeenCalledTimes(2)); // recarrega depois de criar
   });
 
   it('dia que já passou não oferece criar', async () => {
