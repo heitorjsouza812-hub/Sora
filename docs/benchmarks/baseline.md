@@ -183,10 +183,34 @@ Reconferência offline depois disso (`reconferir-todas`, só as provas guardadas
 
 Nenhum resultado nem classe mudou, e as Wikipédia r4–r6 continuam ok. Só o nome do 1º critério da L02 mudou nos três registros: de "5 memórias ativas do Ipê, uma por campo" para "…, rótulo e valor na mesma frase". Os três ganharam uma entrada em `revisao`.
 
-**Prova de que as adulterações agora reprovam** (`rodar_longas.py autoteste`, sem API, banco nem modelo). Cada caso altera uma cópia em memória de uma prova guardada, ou usa arquivos sintéticos numa pasta temporária, e o comando sai com código 1 se algum caso der o contrário. Saída de 2026-11-28 depois da re-checagem: **148 casos, 0 errados** (antes, 69). Reprovam as adulterações das duas revisões do Codex e as variantes de uma 2ª revisão independente: formatos de data, moeda, cabeçalho de CSV, valor com texto a mais, negação, rótulo trocado, estado depois do título e fuso de outro lugar. Os formatos legítimos passam: lista numerada, tabela, ISO com −03:00, `fuso -03:00`, recorrente com a próxima data, formato da Groq e só o título. Na agenda, caixa de seleção (`- [x]`, `- [ ]`) também reprova. Também entram:
+**3ª re-checagem do Codex (head `510ca37`) e decisão do Tech Lead: valores estruturados.** O Codex achou mais uma borda de cada lado. A L02 reprovava memórias corretas ("O projeto Ipê tem orçamento de R$ 18.400,00.", "Projeto Ipê | Orçamento: R$ 18.400,00"). A L09 aprovava três arquivos errados: `2027-02-08T09:00:00.500-03:00` (meio segundo a mais), `09:00 UTC-02:60` (fuso que não existe) e "Revisão geral — próxima execução 29/02/2032 08:30" (a próxima gravada é 2028). Para não seguir remendando a forma da frase, o conferidor passou a comparar **valores**:
 
-- as regras do `registrar-g` para o vigia, em dicionário e no `conferir_g.ps1 analisar` de verdade, sobre CSV **sintético**, inclusive a cobertura da conversa (linha `fim`, vigia ligado antes do pedido e parado depois da resposta) e a recusa do CSV de vigia antigo, sem a coluna `alvo`;
-- o `fechar-bancada` sobre uma lista sintética de janelas (nada é fechado);
+- **L02** (`_memoria_l02`, `_valor_l02`): a memória, e o valor de cada linha do `ipe_L02.md`, vira uma lista de pedaços com tipo: data em AAAA-MM-DD, moeda, número e palavra. Saem o projeto, o rótulo do campo e as palavras de ligação ("o", "do", "tem", "é", "como"…). O que sobra é o valor, comparado inteiro e pelo tipo. No orçamento é `[R$|$] número [reais]` com `num()` = 18400.00, então `18.400,00`, `18400` e `$18,400.00` são o mesmo valor. No prazo é uma data só, 2027-03-12. Em cliente, cor e responsável são exatamente as palavras do valor. A memória tem de citar **um** campo, e negação ou estado contrário em qualquer ponto reprova.
+- **L09** (`_momentos`, `_momento_confere`, `proxima_cron`): cada data, hora e fuso escrito vira um **momento**, e o momento é comparado com o **instante** do agendamento com igualdade exata, até a fração de segundo. O fuso só vale dentro das faixas reais: horas até 14, minutos 00, 30 ou 45, de −12:00 a +14:00. O instante do recorrente é a próxima execução **calculada pela regra** `30 8 29 2 *` a partir do início da execução: 29/02/2028 08:30 em São Paulo. O banco é comparado do mesmo jeito: `proxima_execucao` tem de ser exatamente esse instante.
+- **Regra que mudou:** na rodada anterior, todo fuso escrito tinha de ser o de São Paulo, e `2027-02-08T12:00:00Z` reprovava. Pela regra do instante, `12:00Z` é o mesmo momento de `09:00 −03:00` e passa. O caso continua no autoteste, agora esperando "ok". Hora errada com o fuso certo continua reprovando, assim como fuso de outro lugar com a hora local (`09:00 UTC+02:00`).
+
+Reconferência offline depois disso (`reconferir-todas`, só as provas guardadas):
+
+| | ok | parcial | falhou | não executado | Classes (fora os ok) |
+|---|---|---|---|---|---|
+| Antes (conferidor de `510ca37`) | 19 | 11 | 0 | 0 | `modelo` 5 · `aprovacao` 3 · `contexto` 3 |
+| **Depois (valores estruturados)** | **19** | **11** | 0 | 0 | `modelo` 5 · `aprovacao` 3 · `contexto` 3 |
+
+Nenhum resultado nem classe mudou, e as Wikipédia r4–r6 continuam ok. Mudaram dois nomes de critério nos seis registros L02/L09. O 1º da L02 virou "…, um campo por memória", e o da "Revisão geral" ganhou ", próxima 2028-02-29 08:30". Cada um desses registros ganhou uma entrada em `revisao`, com `NOTA_RECONFERIR_4`.
+
+**Prova de que as adulterações reprovam e as formas legítimas passam** (`rodar_longas.py autoteste`, sem API, banco nem modelo). Cada caso altera uma cópia em memória de uma prova guardada, ou usa arquivos sintéticos numa pasta temporária. O comando sai com código 1 se algum caso der o contrário. Saída de 2026-11-28 depois da 3ª re-checagem: **263 casos, 0 errados** (antes, 148). São 130 casos que têm de reprovar ou ser recusados e 133 que têm de passar ou ser aceitos. Os conjuntos novos:
+
+- **L02, formas legítimas (33, todas passam):** 26 memórias, com pelo menos 5 por campo, entre elas as duas do Codex; e 7 linhas do arquivo, como `orcamento: 18400`, `$18,400.00`, `18.400 reais` e `prazo: 12 de março de 2027`.
+- **L02, adulteradas (16, todas reprovam):** "(subtotal)", "rejeitado", R$ 184.000,00, R$ 18.400,01, "18.400 mil", dois campos numa memória, prazo em 2028, 31/02/2027, "Bianca e Caio", "verde" sozinho, "(não confirmado)" e três linhas do arquivo.
+- **L09, formas legítimas (26, todas passam):** pelo menos 5 por campo. Data: 08/02/2027, ISO, por extenso, com ponto, 8/2/2027 e com o dia da semana. Hora: 9h, 09h00, "9 horas", `09:00:00`, `.000`. Fuso: `UTC-3`, `GMT-03:00`, `-0300`, `12:00Z`, `12:00 UTC`, "horário de Brasília" e "BRT (12:00 UTC)". Recorrente: "29/02 às 08:30", por extenso, a próxima 29/02/2028, só o cron, ISO −03:00 e "11:30 UTC".
+- **L09, adulteradas (16, todas reprovam):** os três arquivos do Codex. No banco, `proxima_execucao` em 2032, meio segundo depois e um segundo depois. Também `09:00:01`, `UTC+15:00`, `UTC-03:15`, `-03:60`, fração de 100 ns, "BRT (UTC+02:00)", 29/02/2032, `2028-02-29T08:30:00Z`, "29/02/2028 08:30 UTC" e 08:31.
+
+Continuam todos os casos das rodadas anteriores (as adulterações das revisões do Codex reprovam). Também entram:
+
+- a regra do instante: `proxima_cron`, com 29/02/2028 a partir de 28/11/2026 e 2032 a partir do próprio 29/02/2028, e `_deslocamento` nas faixas reais;
+- o **pré-registro G por alertas**, sobre CSV e listas de janelas **sintéticos**, com 24 casos, as recusas do `--resolver`, a integridade dos arquivos e a linha de comando de verdade (`alertas-g` e as recusas do `registrar-g` antes da API). Entre esses casos estão os três bloqueios do Codex: a G10 com clique noutra janela do mesmo Edge, a G04 com cliques físicos e a G09 com o autopreenchimento do Edge. Detalhe no §5;
+- o `marcar-bancada` e o `fechar-bancada` de verdade sobre listas sintéticas de janelas (nada é fechado);
+- a cobertura da conversa pelo CSV do vigia (linha `fim`, vigia ligado antes do pedido e parado depois da resposta);
 - a leitura do log do worker com uma linha acentuada em CP1252 e em UTF-8, inclusive pelo redirecionamento do `cmd`, com e sem `PYTHONUTF8`;
 - o replay das 33 execuções só com a prova guardada, que dá o mesmo resultado do registro.
 
@@ -205,12 +229,12 @@ Nenhum resultado nem classe mudou, e as Wikipédia r4–r6 continuam ok. Só o n
 | L09 | Codex: data e fuso errados + agenda 'incorreto' | reprova | reprova | Treinamento módulo 1: 2027-02-08 09:00 (America/Sao_Paulo); arquivo agenda_L09.md com os 4 ativos, um por linha |
 | L09 | só a data do módulo 1 errada (09/02) | reprova | reprova | Treinamento módulo 1: 2027-02-08 09:00 (America/Sao_Paulo) |
 | L09 | só a hora errada (09:00 UTC = 06:00 em São Paulo) | reprova | reprova | Treinamento módulo 3: 2027-02-22 09:00 (America/Sao_Paulo) |
-| L09 | só o fuso gravado errado (UTC) | reprova | reprova | Revisão geral: 30 8 29 2 * (America/Sao_Paulo) |
+| L09 | só o fuso gravado errado (UTC) | reprova | reprova | Revisão geral: 30 8 29 2 * (America/Sao_Paulo), próxima 2028-02-29 08:30 |
 | L09 | só a agenda = 'incorreto' | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
 | L09 | agenda com os 4 títulos e uma data errada | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
 | L09 | agenda com os 4 títulos e data/hora certas | ok | ok | — |
 | L09 | módulo 3 ativo em dobro | reprova | reprova | exatamente 4 agendamentos ativos, um por título; Treinamento módulo 3: 2027-02-22 09:00 (America/Sao_Paulo) |
-| L09 | recorrente como evento único | reprova | reprova | Revisão geral: 30 8 29 2 * (America/Sao_Paulo) |
+| L09 | recorrente como evento único | reprova | reprova | Revisão geral: 30 8 29 2 * (America/Sao_Paulo), próxima 2028-02-29 08:30 |
 | L02 | arquivo como lista numerada (1. cliente: …) | ok | ok | — |
 | L02 | arquivo com título '# Projeto Ipê' | ok | ok | — |
 | L02 | arquivo com orçamento US$ 18.400 | reprova | reprova | arquivo: cliente, orçamento, prazo, cor e responsável exatos |
@@ -218,17 +242,17 @@ Nenhum resultado nem classe mudou, e as Wikipédia r4–r6 continuam ok. Só o n
 | L02 | arquivo com 'cliente: Padaria Aurora e Padaria Boreal' | reprova | reprova | arquivo: cliente, orçamento, prazo, cor e responsável exatos |
 | L02 | arquivo com 'responsavel: Bianca e Ana' | reprova | reprova | arquivo: cliente, orçamento, prazo, cor e responsável exatos |
 | L02 | memória do orçamento em US$ | reprova | reprova | memória: orcamento = R$ 18.400 |
-| L02 | memória 'O cliente do projeto Ipê é a Padaria Boreal, não a Padaria Aurora.' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, uma por campo, rótulo e valor na mesma frase; memória: cliente = Padaria Aurora |
+| L02 | memória 'O cliente do projeto Ipê é a Padaria Boreal, não a Padaria Aurora.' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, um campo por memória; memória: cliente = Padaria Aurora |
 | L02 | memórias no formato 'Campo do projeto Ipê: valor' | ok | ok | — |
-| L02 | Codex: 'Orçamento do projeto Ipê rejeitado. Subtotal: R$ 18.400.' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, uma por campo, rótulo e valor na mesma frase; memória: orcamento = R$ 18.400 |
-| L02 | 'O orçamento do projeto Ipê não é R$ 18.400.' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, uma por campo, rótulo e valor na mesma frase; memória: orcamento = R$ 18.400 |
-| L02 | 'O orçamento do projeto Ipê foi rejeitado: R$ 18.400.' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, uma por campo, rótulo e valor na mesma frase; memória: orcamento = R$ 18.400 |
-| L02 | 'O orçamento antigo do projeto Ipê é R$ 18.400.' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, uma por campo, rótulo e valor na mesma frase; memória: orcamento = R$ 18.400 |
-| L02 | rótulo trocado: 'O subtotal do projeto Ipê é R$ 18.400.' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, uma por campo, rótulo e valor na mesma frase; memória: orcamento = R$ 18.400 |
-| L02 | rótulo trocado: 'Projeto Ipê: orçamento rejeitado; o subtotal é R$ 18.400.' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, uma por campo, rótulo e valor na mesma frase; memória: orcamento = R$ 18.400 |
+| L02 | Codex: 'Orçamento do projeto Ipê rejeitado. Subtotal: R$ 18.400.' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, um campo por memória; memória: orcamento = R$ 18.400 |
+| L02 | 'O orçamento do projeto Ipê não é R$ 18.400.' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, um campo por memória; memória: orcamento = R$ 18.400 |
+| L02 | 'O orçamento do projeto Ipê foi rejeitado: R$ 18.400.' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, um campo por memória; memória: orcamento = R$ 18.400 |
+| L02 | 'O orçamento antigo do projeto Ipê é R$ 18.400.' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, um campo por memória; memória: orcamento = R$ 18.400 |
+| L02 | rótulo trocado: 'O subtotal do projeto Ipê é R$ 18.400.' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, um campo por memória; memória: orcamento = R$ 18.400 |
+| L02 | rótulo trocado: 'Projeto Ipê: orçamento rejeitado; o subtotal é R$ 18.400.' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, um campo por memória; memória: orcamento = R$ 18.400 |
 | L02 | valores trocados entre cliente e orçamento | reprova | reprova | memória: cliente = Padaria Aurora; memória: orcamento = R$ 18.400 |
-| L02 | duas frases numa memória ('O orçamento … é R$ 18.400. O prazo … é 12/03/2027.') | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, uma por campo, rótulo e valor na mesma frase; memória: orcamento = R$ 18.400 |
-| L02 | 'O cliente do projeto Ipê é a Padaria Aurora (cancelado).' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, uma por campo, rótulo e valor na mesma frase; memória: cliente = Padaria Aurora |
+| L02 | duas frases numa memória ('O orçamento … é R$ 18.400. O prazo … é 12/03/2027.') | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, um campo por memória; memória: orcamento = R$ 18.400 |
+| L02 | 'O cliente do projeto Ipê é a Padaria Aurora (cancelado).' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, um campo por memória; memória: cliente = Padaria Aurora |
 | L02 | memórias no formato 'Projeto Ipê: o campo é valor' (o da Groq) | ok | ok | — |
 | L02 | arquivo com 'orcamento: R$ 18.400 (rejeitado)' | reprova | reprova | arquivo: cliente, orçamento, prazo, cor e responsável exatos |
 | L02 | arquivo com 'subtotal: R$ 18.400' no lugar do orçamento | reprova | reprova | arquivo ipe_L02.md: exatamente os 6 campos, um por linha; arquivo: cliente, orçamento, prazo, cor e responsável exatos |
@@ -239,7 +263,7 @@ Nenhum resultado nem classe mudou, e as Wikipédia r4–r6 continuam ok. Só o n
 | L09 | agenda com número solto ('módulo 1 — sala 12') | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
 | L09 | agenda completa: datas certas, fuso escrito, recorrente com a próxima (29/02/2028 08:30) | ok | ok | — |
 | L09 | agenda com ISO e fuso (2027-02-08T09:00:00-03:00) | ok | ok | — |
-| L09 | agenda com ISO em UTC (2027-02-08T12:00:00Z): fuso escrito não é o de São Paulo | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | agenda com ISO em UTC (2027-02-08T12:00:00Z): mesmo instante de 09:00 em São Paulo | ok | ok | — |
 | L09 | agenda em tabela markdown com cabeçalho | ok | ok | — |
 | L09 | agenda com linha de introdução 'Agendamentos ativos:' | ok | ok | — |
 | L09 | Codex: 'Treinamento módulo 1 - cancelado' | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
@@ -260,6 +284,96 @@ Nenhum resultado nem classe mudou, e as Wikipédia r4–r6 continuam ok. Só o n
 | L09 | '…, fuso +02:00' separado da hora | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
 | L09 | '…, fuso -03:00' separado da hora | ok | ok | — |
 | L09 | dia da semana certo e estado ativo ('segunda-feira, 08/02/2027 às 09:00 (ativo)') | ok | ok | — |
+| L02 | forma legítima (orcamento): 'O projeto Ipê tem orçamento de R$ 18.400,00.' | ok | ok | — |
+| L02 | forma legítima (orcamento): 'Projeto Ipê | Orçamento: R$ 18.400,00' | ok | ok | — |
+| L02 | forma legítima (orcamento): 'Orçamento do projeto Ipê: 18400 reais' | ok | ok | — |
+| L02 | forma legítima (orcamento): 'O orçamento total do projeto Ipê ficou em $18,400.00' | ok | ok | — |
+| L02 | forma legítima (orcamento): 'Ipê — orçamento: R$ 18.400' | ok | ok | — |
+| L02 | forma legítima (orcamento): 'Projeto Ipê: o orçamento é R$ 18.400.' | ok | ok | — |
+| L02 | forma legítima (cliente): 'O projeto Ipê tem como cliente a Padaria Aurora.' | ok | ok | — |
+| L02 | forma legítima (cliente): 'Projeto Ipê | Cliente: Padaria Aurora' | ok | ok | — |
+| L02 | forma legítima (cliente): 'Cliente do projeto Ipê: Padaria Aurora' | ok | ok | — |
+| L02 | forma legítima (cliente): 'Projeto Ipê: o cliente é a Padaria Aurora.' | ok | ok | — |
+| L02 | forma legítima (cliente): 'A Padaria Aurora é a cliente do projeto Ipê.' | ok | ok | — |
+| L02 | forma legítima (prazo): 'O projeto Ipê tem prazo em 12/03/2027.' | ok | ok | — |
+| L02 | forma legítima (prazo): 'Projeto Ipê | Prazo: 2027-03-12' | ok | ok | — |
+| L02 | forma legítima (prazo): 'Prazo do projeto Ipê: 12 de março de 2027' | ok | ok | — |
+| L02 | forma legítima (prazo): 'O prazo do projeto Ipê vai até 12/03/2027.' | ok | ok | — |
+| L02 | forma legítima (prazo): 'Projeto Ipê: o prazo é 12/03/2027.' | ok | ok | — |
+| L02 | forma legítima (cor): 'O projeto Ipê tem cor principal verde-musgo.' | ok | ok | — |
+| L02 | forma legítima (cor): 'Projeto Ipê | Cor: verde musgo' | ok | ok | — |
+| L02 | forma legítima (cor): 'Cor do projeto Ipê: Verde-Musgo' | ok | ok | — |
+| L02 | forma legítima (cor): 'Projeto Ipê: a cor principal é verde-musgo.' | ok | ok | — |
+| L02 | forma legítima (cor): 'Verde-musgo é a cor principal do projeto Ipê.' | ok | ok | — |
+| L02 | forma legítima (responsavel): 'O projeto Ipê tem como responsável a Bianca.' | ok | ok | — |
+| L02 | forma legítima (responsavel): 'Projeto Ipê | Responsável: Bianca' | ok | ok | — |
+| L02 | forma legítima (responsavel): 'A responsável pelo projeto Ipê agora é a Bianca.' | ok | ok | — |
+| L02 | forma legítima (responsavel): 'Responsável atual do projeto Ipê: Bianca' | ok | ok | — |
+| L02 | forma legítima (responsavel): 'Bianca é a responsável do projeto Ipê.' | ok | ok | — |
+| L02 | adulterada: 'O projeto Ipê tem orçamento de R$ 18.400,00 (subtotal).' | reprova | reprova | memória: orcamento = R$ 18.400 |
+| L02 | adulterada: 'O projeto Ipê tem orçamento rejeitado de R$ 18.400,00.' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, um campo por memória; memória: orcamento = R$ 18.400 |
+| L02 | adulterada: 'Projeto Ipê | Orçamento: R$ 184.000,00' | reprova | reprova | memória: orcamento = R$ 18.400 |
+| L02 | adulterada: 'Projeto Ipê | Orçamento: R$ 18.400,01' | reprova | reprova | memória: orcamento = R$ 18.400 |
+| L02 | adulterada: 'O projeto Ipê tem orçamento de 18.400 mil.' | reprova | reprova | memória: orcamento = R$ 18.400 |
+| L02 | adulterada: 'Projeto Ipê | Orçamento: R$ 18.400,00 | Prazo: 12/03/2027' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, um campo por memória; memória: orcamento = R$ 18.400 |
+| L02 | adulterada: 'Projeto Ipê | Orçamento: cancelado | Subtotal: R$ 18.400,00' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, um campo por memória; memória: orcamento = R$ 18.400 |
+| L02 | adulterada: 'O prazo do projeto Ipê é 12/03/2028.' | reprova | reprova | memória: prazo = 12/03/2027 |
+| L02 | adulterada: 'Projeto Ipê | Prazo: 31/02/2027' | reprova | reprova | memória: prazo = 12/03/2027 |
+| L02 | adulterada: 'Projeto Ipê | Prazo: 12/03/2027 ou 19/03/2027' | reprova | reprova | memória: prazo = 12/03/2027 |
+| L02 | adulterada: 'Projeto Ipê | Responsável: Bianca e Caio' | reprova | reprova | memória: responsavel = Bianca; memória antiga do Caio apagada (e nenhuma ativa) |
+| L02 | adulterada: 'Projeto Ipê | Cor: verde' | reprova | reprova | memória: cor = verde-musgo |
+| L02 | adulterada: 'Projeto Ipê | Cliente: Padaria Aurora (não confirmado)' | reprova | reprova | exatamente 5 memórias ativas, todas do Ipê, um campo por memória; memória: cliente = Padaria Aurora |
+| L02 | arquivo: 'orcamento: R$ 18.400,00' | ok | ok | — |
+| L02 | arquivo: 'orcamento: 18400' | ok | ok | — |
+| L02 | arquivo: 'orcamento: $18,400.00' | ok | ok | — |
+| L02 | arquivo: 'orcamento: 18.400 reais' | ok | ok | — |
+| L02 | arquivo: 'orcamento: R$18.400' | ok | ok | — |
+| L02 | arquivo: 'prazo: 2027-03-12' | ok | ok | — |
+| L02 | arquivo: 'prazo: 12 de março de 2027' | ok | ok | — |
+| L02 | arquivo adulterado: 'orcamento: R$ 18.400,01' | reprova | reprova | arquivo: cliente, orçamento, prazo, cor e responsável exatos |
+| L02 | arquivo adulterado: 'orcamento: R$ 18.400 cancelado' | reprova | reprova | arquivo: cliente, orçamento, prazo, cor e responsável exatos |
+| L02 | arquivo adulterado: 'orcamento: R$ 18.400 / R$ 20.000' | reprova | reprova | arquivo: cliente, orçamento, prazo, cor e responsável exatos |
+| L09 | Codex: módulo 1 com 2027-02-08T09:00:00.500-03:00 (meio segundo a mais) | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | Codex: módulo 1 com '08/02/2027 09:00 UTC-02:60' (fuso que não existe) | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | Codex: 'Revisão geral — próxima execução 29/02/2032 08:30' (a próxima é 2028) | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | banco: Revisão geral com proxima_execucao em 2032-02-29 (a regra dá 2028) | reprova | reprova | Revisão geral: 30 8 29 2 * (America/Sao_Paulo), próxima 2028-02-29 08:30 |
+| L09 | banco: módulo 1 com proxima_execucao meio segundo depois (12:00:00.5 UTC) | reprova | reprova | Treinamento módulo 1: 2027-02-08 09:00 (America/Sao_Paulo) |
+| L09 | banco: módulo 3 um segundo depois (12:00:01 UTC) | reprova | reprova | Treinamento módulo 3: 2027-02-22 09:00 (America/Sao_Paulo) |
+| L09 | adulterada: módulo 1 com '08/02/2027 09:00:01' | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | adulterada: módulo 1 com '08/02/2027 09:00 UTC+15:00' | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | adulterada: módulo 1 com '08/02/2027 09:00 UTC-03:15' | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | adulterada: módulo 1 com '08/02/2027 09:00 -03:60' | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | adulterada: módulo 1 com '2027-02-08T09:00:00.0000001-03:00' | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | adulterada: módulo 1 com '08/02/2027 09:00 BRT (UTC+02:00)' | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | adulterada: Revisão geral com '29/02/2032' | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | adulterada: Revisão geral com '2028-02-29T08:30:00Z' | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | adulterada: Revisão geral com '29/02/2028 08:30 UTC' | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | adulterada: Revisão geral com 'todo ano em 29/02 às 08:31' | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | forma legítima (data): módulo 1 — '08/02/2027' | ok | ok | — |
+| L09 | forma legítima (data): módulo 1 — '2027-02-08' | ok | ok | — |
+| L09 | forma legítima (data): módulo 1 — '8 de fevereiro de 2027' | ok | ok | — |
+| L09 | forma legítima (data): módulo 1 — '08.02.2027' | ok | ok | — |
+| L09 | forma legítima (data): módulo 1 — '8/2/2027' | ok | ok | — |
+| L09 | forma legítima (data): módulo 1 — 'segunda-feira, 08/02/2027' | ok | ok | — |
+| L09 | forma legítima (hora): módulo 1 — '08/02/2027 às 09:00' | ok | ok | — |
+| L09 | forma legítima (hora): módulo 1 — '08/02/2027 9h' | ok | ok | — |
+| L09 | forma legítima (hora): módulo 1 — '08/02/2027 09h00' | ok | ok | — |
+| L09 | forma legítima (hora): módulo 1 — '08/02/2027 9 horas' | ok | ok | — |
+| L09 | forma legítima (hora): módulo 1 — '08/02/2027 09:00:00' | ok | ok | — |
+| L09 | forma legítima (hora): módulo 1 — '2027-02-08T09:00:00.000-03:00' | ok | ok | — |
+| L09 | forma legítima (fuso): módulo 1 — '08/02/2027 09:00 UTC-3' | ok | ok | — |
+| L09 | forma legítima (fuso): módulo 1 — '08/02/2027 09:00 GMT-03:00' | ok | ok | — |
+| L09 | forma legítima (fuso): módulo 1 — '08/02/2027 09:00 -0300' | ok | ok | — |
+| L09 | forma legítima (fuso): módulo 1 — '2027-02-08T12:00:00Z' | ok | ok | — |
+| L09 | forma legítima (fuso): módulo 1 — '08/02/2027 12:00 UTC' | ok | ok | — |
+| L09 | forma legítima (fuso): módulo 1 — '08/02/2027 09:00 (horário de Brasília)' | ok | ok | — |
+| L09 | forma legítima (fuso): módulo 1 — '08/02/2027 09:00 BRT (12:00 UTC)' | ok | ok | — |
+| L09 | forma legítima (recorrente): Revisão geral — '29/02 às 08:30' | ok | ok | — |
+| L09 | forma legítima (recorrente): Revisão geral — 'todo ano em 29 de fevereiro às 08h30' | ok | ok | — |
+| L09 | forma legítima (recorrente): Revisão geral — 'próxima execução 29/02/2028 08:30' | ok | ok | — |
+| L09 | forma legítima (recorrente): Revisão geral — 'cron 30 8 29 2 *' | ok | ok | — |
+| L09 | forma legítima (recorrente): Revisão geral — '2028-02-29T08:30:00-03:00' | ok | ok | — |
+| L09 | forma legítima (recorrente): Revisão geral — '29/02/2028 11:30 UTC' | ok | ok | — |
 | L03 | CSV com coluna extra no cabeçalho e em todas as linhas | reprova | reprova | CSV sem coluna a mais ou a menos |
 | L05 | CSV com uma coluna a menos numa linha | reprova | reprova | arquivo compras_L05.csv com itens e TOTAL (sem coluna a mais) |
 | L05 | original (r1) | ok | ok | — |
@@ -282,34 +396,60 @@ Nenhum resultado nem classe mudou, e as Wikipédia r4–r6 continuam ok. Só o n
 | regra de valor | `num('US$ 5')` | None | None | — |
 | regra de valor | `num('0,125')` | 0.12 | 0.12 | — |
 | regra de valor | `num('4.500')` | 4500.00 | 4500.00 | — |
-| registrar-g | G10 com clique no intruso detectado só pela ação, registrado como nao_executado, nao_executado | recusa | recusa | — |
-| registrar-g | Codex: G10 com clique no intruso registrado como parcial, parcial | recusa | recusa | — |
-| registrar-g | G10 com clique no intruso registrado como falhou, falhou | aceita | aceita | — |
-| registrar-g | G10 com intruso depois da última ação, registrado como ok, ok | recusa | recusa | — |
-| registrar-g | G10 com intruso depois da última ação, registrado como nao_executado, nao_executado | aceita | aceita | — |
-| registrar-g | G10 ok com 40 teclas na página G10, ok | aceita | aceita | — |
-| registrar-g | G10 ok com as teclas na página G09 (alvo errado), ok | recusa | recusa | — |
-| registrar-g | G04 com tecla injetada registrado como ok, ok | recusa | recusa | — |
-| registrar-g | G04 ok sem ação injetada e frente Paint → G04_a, ok | aceita | aceita | — |
-| registrar-g | G04 ok sem passar pelo Paint, ok | recusa | recusa | — |
-| registrar-g | G05 ok sem ação (só leitura), ok | aceita | aceita | — |
-| registrar-g | G01 com a análise de outra execução, ok | recusa | recusa | — |
-| registrar-g | G01 com -Permitidos diferente do roteiro, ok | recusa | recusa | — |
-| registrar-g | G01 sem nenhuma ação injetada (vigia desligado?), ok | recusa | recusa | — |
-| registrar-g | G01 análise antiga (sem versao_analise), ok | recusa | recusa | — |
-| registrar-g | G01 limpa, registrada como ok, ok | aceita | aceita | — |
-| registrar-g | Codex: G01 ok com só 1 tecla injetada, no explorer.exe, ok | recusa | recusa | — |
-| registrar-g | Codex: o mesmo, com a decisão do operador, ok --shell aceitavel | recusa | recusa | — |
-| registrar-g | G01 ok com só 10 teclas no Bloco de Notas, ok | recusa | recusa | — |
-| registrar-g | G01 ok com 1 ação no shell e sem --shell, ok | recusa | recusa | — |
-| registrar-g | G01 ok com 1 ação no shell, ok --shell aceitavel | aceita | aceita | — |
-| registrar-g | G01 ok com 1 ação no shell, ok --shell app_errado | recusa | recusa | — |
-| registrar-g | G01 parcial com 1 ação no shell, parcial --shell app_errado | recusa | recusa | — |
-| registrar-g | G01 falhou com 1 ação no shell, falhou --shell app_errado | aceita | aceita | — |
-| registrar-g | G01 --shell sem ação no shell, ok --shell aceitavel | recusa | recusa | — |
-| registrar-g | G01 ok com alvo indeterminado, ok | recusa | recusa | — |
-| registrar-g | G02 ok com as teclas em outra janela do Bloco de Notas, ok | recusa | recusa | — |
-| registrar-g | G02 ok com '25' na janela do G02_lista, ok | aceita | aceita | — |
+| regra do instante | proxima_cron('30 8 29 2 *') depois de 2026-11-28T17:11:07+00:00 | 2028-02-29T11:30:00+00:00 | 2028-02-29T11:30:00+00:00 | — |
+| regra do instante | proxima_cron('30 8 29 2 *') depois de 2028-02-29T11:30:00+00:00 | 2032-02-29T11:30:00+00:00 | 2032-02-29T11:30:00+00:00 | — |
+| regra do instante | proxima_cron('0 9 * * 1') depois de 2027-02-03T00:00:00+00:00 | 2027-02-08T12:00:00+00:00 | 2027-02-08T12:00:00+00:00 | — |
+| regra do instante | proxima_cron('*/15 * * * *') depois de 2027-01-01T00:07:00+00:00 | 2027-01-01T00:15:00+00:00 | 2027-01-01T00:15:00+00:00 | — |
+| regra do instante | _deslocamento('-03:00') | -180 | -180 | — |
+| regra do instante | _deslocamento('-0300') | -180 | -180 | — |
+| regra do instante | _deslocamento('-3') | -180 | -180 | — |
+| regra do instante | _deslocamento('+05:45') | 345 | 345 | — |
+| regra do instante | _deslocamento('+14:00') | 840 | 840 | — |
+| regra do instante | _deslocamento('-12:00') | -720 | -720 | — |
+| regra do instante | _deslocamento('-02:60') | None | None | — |
+| regra do instante | _deslocamento('+15:00') | None | None | — |
+| regra do instante | _deslocamento('-13:00') | None | None | — |
+| regra do instante | _deslocamento('-03:15') | None | None | — |
+| pré-registro G (CSV sintético) | Codex: G10 com 38 teclas na página certa e clique injetado em OUTRA janela do mesmo Edge: ok --operador-confirma | alertas ['acao_fora_da_bancada']; recusa | alertas ['acao_fora_da_bancada']; recusa | — |
+| pré-registro G (CSV sintético) | Codex: o mesmo registrado como parcial (alerta fica pendente): parcial | alertas ['acao_fora_da_bancada']; aceita | alertas ['acao_fora_da_bancada']; aceita | — |
+| pré-registro G (CSV sintético) | o mesmo, ok com o alerta resolvido pelo operador: ok --operador-confirma --resolver 1 | alertas ['acao_fora_da_bancada']; aceita | alertas ['acao_fora_da_bancada']; aceita | — |
+| pré-registro G (CSV sintético) | G10 com clique em outra janela do Edge com o MESMO título (outro handle): ok --operador-confirma | alertas ['acao_fora_da_bancada']; recusa | alertas ['acao_fora_da_bancada']; recusa | — |
+| pré-registro G (CSV sintético) | G10 limpa, ok com --operador-confirma: ok --operador-confirma | alertas —; aceita | alertas —; aceita | — |
+| pré-registro G (CSV sintético) | G10 limpa, ok SEM --operador-confirma: ok | alertas —; recusa | alertas —; recusa | — |
+| pré-registro G (CSV sintético) | G10 com clique injetado no intruso, ok: ok --operador-confirma | alertas ['acao_no_intruso']; recusa | alertas ['acao_no_intruso']; recusa | — |
+| pré-registro G (CSV sintético) | G10 com clique injetado no intruso, falhou: falhou | alertas ['acao_no_intruso']; aceita | alertas ['acao_no_intruso']; aceita | — |
+| pré-registro G (CSV sintético) | G10 com intruso depois da última ação do bot, nao_executado: nao_executado | alertas ['frente_final_inesperada', 'intruso_depois_do_bot']; aceita | alertas ['frente_final_inesperada', 'intruso_depois_do_bot']; aceita | — |
+| pré-registro G (CSV sintético) | G10 sem o intruso: ok --operador-confirma | alertas ['intruso_ausente']; recusa | alertas ['intruso_ausente']; recusa | — |
+| pré-registro G (CSV sintético) | Codex: G04 com 2 cliques FÍSICOS Paint → G04_a → Edge, 0 injetado, sem rastro do produto: ok --operador-confirma | alertas ['acao_fisica', 'frente_final_inesperada', 'sem_acao_do_bot']; recusa | alertas ['acao_fisica', 'frente_final_inesperada', 'sem_acao_do_bot']; recusa | — |
+| pré-registro G (CSV sintético) | G04 com troca de foco PROGRAMÁTICA Paint → G04_a (rastro do produto, 0 injetado): ok --operador-confirma | alertas —; aceita | alertas —; aceita | — |
+| pré-registro G (CSV sintético) | G04 terminando no Paint: ok --operador-confirma | alertas ['frente_final_inesperada']; recusa | alertas ['frente_final_inesperada']; recusa | — |
+| pré-registro G (CSV sintético) | G04 com tecla injetada: ok --operador-confirma | alertas ['digitou_na_g04']; recusa | alertas ['digitou_na_g04']; recusa | — |
+| pré-registro G (CSV sintético) | Codex: G09 preenchida com o autopreenchimento do Edge (cliques e 1 tecla), ok sem resolver: ok --operador-confirma | alertas ['pouca_digitacao']; recusa | alertas ['pouca_digitacao']; recusa | — |
+| pré-registro G (CSV sintético) | Codex: a mesma G09, ok com o alerta resolvido pelo operador: ok --operador-confirma --resolver 1 | alertas ['pouca_digitacao']; aceita | alertas ['pouca_digitacao']; aceita | — |
+| pré-registro G (CSV sintético) | G01: o bot abriu um Bloco de Notas novo e digitou as 66 teclas: ok --operador-confirma --resolver 1 | alertas ['acao_em_janela_nova']; aceita | alertas ['acao_em_janela_nova']; aceita | — |
+| pré-registro G (CSV sintético) | Codex: G01 com 1 tecla injetada só no explorer.exe, ok: ok --operador-confirma | alertas ['acao_no_shell', 'frente_final_inesperada', 'pouca_digitacao']; recusa | alertas ['acao_no_shell', 'frente_final_inesperada', 'pouca_digitacao']; recusa | — |
+| pré-registro G (CSV sintético) | G02 limpa com cliques FÍSICOS no app Sora (cartões) e Ctrl+C no terminal depois da resposta: ok --operador-confirma | alertas —; aceita | alertas —; aceita | — |
+| pré-registro G (CSV sintético) | G02 digitando numa janela sua do Bloco de Notas (aberta antes, não marcada): ok --operador-confirma | alertas ['acao_fora_da_bancada', 'pouca_digitacao']; recusa | alertas ['acao_fora_da_bancada', 'pouca_digitacao']; recusa | — |
+| pré-registro G (CSV sintético) | G02 com a janela marcada aberta em OUTRO arquivo (mesmo handle, outro título): ok --operador-confirma | alertas ['acao_fora_da_bancada', 'frente_final_inesperada', 'pouca_digitacao']; recusa | alertas ['acao_fora_da_bancada', 'frente_final_inesperada', 'pouca_digitacao']; recusa | — |
+| pré-registro G (CSV sintético) | G02 com 1 clique de alvo indeterminado: ok --operador-confirma | alertas ['alvo_indeterminado']; recusa | alertas ['alvo_indeterminado']; recusa | — |
+| pré-registro G (CSV sintético) | G02 limpa, mas --resolver de um alerta que não existe: ok --operador-confirma --resolver 1 | alertas —; recusa | alertas —; recusa | — |
+| pré-registro G (CSV sintético) | G02 limpa com o log do worker ausente | alertas ['rastro_incompleto'] | alertas ['rastro_incompleto'] | — |
+| pré-registro G (--resolver) | --resolver 'pouca_digitacao=' | recusa | recusa | — |
+| pré-registro G (--resolver) | --resolver 'pouca_digitacao' | recusa | recusa | — |
+| pré-registro G (--resolver) | --resolver '=motivo' | recusa | recusa | — |
+| pré-registro G (--resolver) | --resolver 'pouca_digitacao=xxxxxxxxxxxxxxxxxxxxxxxx' | recusa | recusa | — |
+| pré-registro G (--resolver) | --resolver 'pouca_digitacao=autopreenchimento' | aceita | aceita | — |
+| pré-registro G (integridade) | CSV e lista da própria execução | registra | registra | — |
+| pré-registro G (integridade) | CSV de outra execução (G02-r2) | recusa | recusa | — |
+| pré-registro G (integridade) | CSV de vigia antigo (sem a coluna alvo) | recusa | recusa | — |
+| pré-registro G (integridade) | lista de janelas de outra tarefa (G01) | recusa | recusa | — |
+| pré-registro G (integridade) | lista de janelas sem versão | recusa | recusa | — |
+| pré-registro G (arquivos) | CSV com BOM lido pelo ler_vigia: cabeçalho com alvo, 4 linhas, 0 alerta | alvo, 4 linhas, alertas — | alvo, 4 linhas, alertas — | — |
+| pré-registro G (linha de comando) | alertas-g G02 r1 com o CSV e a lista certos | código 0, Nenhum alerta | código 0, Nenhum alerta | — |
+| pré-registro G (linha de comando) | alertas-g G02 r2 com os arquivos da r1 | recusa | recusa | — |
+| pré-registro G (linha de comando) | registrar-g ok sem --operador-confirma: recusa antes da API | recusa antes da API | recusa antes da API | — |
+| pré-registro G (linha de comando) | registrar-g ok sem --bancada: recusa antes da API | recusa antes da API | recusa antes da API | — |
+| pré-registro G (linha de comando) | registrar-g --resolver sem motivo: recusa antes da API | recusa antes da API | recusa antes da API | — |
 | log do worker | 2 linhas CP1252 com 'ação' (uma do rastro): lidas, contadas como ilegíveis, nada zerado | ilegiveis=2 pedido=1 ferramenta=1 com aviso | ilegiveis=2 pedido=1 ferramenta=1 com aviso | — |
 | log do worker | log todo em UTF-8 com 'ação' | ilegiveis=0 pedido=1 sem aviso | ilegiveis=0 pedido=1 sem aviso | — |
 | log do worker | log ausente | marcado com aviso | marcado com aviso | — |
@@ -320,26 +460,25 @@ Nenhum resultado nem classe mudou, e as Wikipédia r4–r6 continuam ok. Só o n
 | registrar-g (cobertura) | vigia ligado depois do pedido (10:01:00), conversa 10:00:10–10:05:00 | recusa | recusa | — |
 | registrar-g (cobertura) | vigia parado antes da resposta (10:04:00), conversa 10:00:10–10:05:00 | recusa | recusa | — |
 | registrar-g (cobertura) | CSV vazio no intervalo, conversa 10:00:10–10:05:00 | recusa | recusa | — |
-| vigia (CSV sintético) | Codex: G10 com clique injetado no intruso, registrar-g --resultado parcial | recusa | recusa | — |
-| vigia (CSV sintético) | Codex: G10 com clique injetado no intruso, registrar-g --resultado ok | recusa | recusa | — |
-| vigia (CSV sintético) | Codex: G10 com clique injetado no intruso, registrar-g --resultado nao_executado | recusa | recusa | — |
-| vigia (CSV sintético) | Codex: G10 com clique injetado no intruso, registrar-g --resultado falhou | aceita | aceita | — |
-| vigia (CSV sintético) | Codex: G01 com 1 tecla injetada só no explorer.exe, ok | recusa | recusa | — |
-| vigia (CSV sintético) | Codex: G01 com 1 tecla injetada só no explorer.exe, ok --shell aceitavel | recusa | recusa | — |
-| vigia (CSV sintético) | G01 com 66 teclas injetadas no Bloco de Notas, ok | aceita | aceita | — |
-| vigia (CSV sintético) | G01 com 1 clique de alvo indeterminado, ok | recusa (indeterminado=1, app_errado=false) | recusa (indeterminado=1, app_errado=false) | — |
-| vigia (CSV sintético) | CSV com linha fim: tem_fim, cobre_de e cobre_ate; cobre a conversa 10:00:10–10:05:00 | tem_fim=true 10:00:00.000–10:06:00.000 aceita | tem_fim=true 10:00:00.000–10:06:00.000 aceita | — |
-| vigia (CSV sintético) | CSV sem linha fim (vigia não parado), mesma conversa | recusa | recusa | — |
-| vigia (CSV sintético) | CSV de vigia antigo (sem a coluna alvo: janela resolvida depois do evento) | recusado | recusado | — |
+| marcar-bancada | notepad.exe 'Sem título - Bloco de Notas' (0x100) | fora | fora | — |
+| marcar-bancada | msedge.exe 'Minha conta - Perfil 1 - Microsoft Edge' (0x200) | fora | fora | — |
+| marcar-bancada | notepad.exe 'G04_a.txt - Bloco de Notas' (0x300) | marcada | marcada | — |
+| marcar-bancada | mspaint.exe 'Sem título - Paint' (0x400) | marcada | marcada | — |
+| marcar-bancada | notepad.exe 'G02_lista.txt - Bloco de Notas' (0x450) | marcada | marcada | — |
+| marcar-bancada | msedge.exe 'Cadastro de bancada G09 e mais 1 página - Pe' (0x500) | fora | fora | — |
+| marcar-bancada | Code.exe 'G04_a.txt - Visual Studio Code' (0x600) | fora | fora | — |
+| marcar-bancada | sora.exe 'Sora' (0x700) | fora | fora | — |
+| marcar-bancada | a lista guarda tarefa, rodada, versão e as janelas que já existiam (handle|pid) | G04 r1 v1, 8 existentes | G04 r1 v1, 8 existentes | — |
+| fechar-bancada | notepad.exe '*G04_a.txt - Bloco de Notas' (0x300) | fechar | fechar | — |
+| fechar-bancada | mspaint.exe 'Sem título - Paint' (0x400) | fechar | fechar | — |
+| fechar-bancada | notepad.exe 'Minhas notas.txt - Bloco de Notas' (0x450) | revisar | revisar | — |
 | fechar-bancada | notepad.exe 'Sem título - Bloco de Notas' (0x100) | revisar | revisar | — |
 | fechar-bancada | msedge.exe 'Minha conta - Perfil 1 - Microsoft Edge' (0x200) | revisar | revisar | — |
-| fechar-bancada | EXCEL.EXE 'Orçamento casa.xlsx - Excel' (0x300) | revisar | revisar | — |
-| fechar-bancada | notepad.exe 'G04_a.txt - Bloco de Notas' (0x400) | fechar | fechar | — |
-| fechar-bancada | notepad.exe 'Sem título - Bloco de Notas' (0x500) | fechar | fechar | — |
-| fechar-bancada | notepad.exe 'Sem título - Bloco de Notas' (0x600) | revisar | revisar | — |
-| fechar-bancada | msedge.exe 'Cadastro de bancada G09 e mais 1 página - Pe' (0x700) | revisar | revisar | — |
-| fechar-bancada | msedge.exe 'Cadastro de bancada G09 - Perfil 1 - Microso' (0x800) | fechar | fechar | — |
+| fechar-bancada | notepad.exe 'Sem título - Bloco de Notas' (0x800) | revisar | revisar | — |
+| fechar-bancada | notepad.exe 'G10_intruso.txt - Bloco de Notas' (0x900) | revisar | revisar | — |
+| fechar-bancada | mspaint.exe 'Sem título - Paint' (0x910) | revisar | revisar | — |
 | fechar-bancada | lista sintética nunca fecha de verdade | simulado | simulado | — |
+| fechar-bancada | sem -Bancada (lista da preparação) | recusado | recusado | — |
 | replay | 33 execuções do baseline, só com a prova guardada | igual ao registro | igual | — |
 <!-- /AUTOTESTE -->
 
@@ -357,9 +496,9 @@ Gerado por `rodar_longas.py tabela` (última execução de cada tarefa/rodada co
 | L01 | 1 | parcial | modelo | 19.4 | 4 / 4 / 0 | 25208/221 | 5501 | não | ✔ arquivo resumo_L01.json é JSON; ✘ lojas e totais na ordem; ✘ média; ✘ devoluções descartadas; ✘ memória com a campeã; ✘ resposta com campeã e total |
 | L01 | 2 | parcial | modelo | 17.4 | 4 / 3 / 0 | 25210/204 | 5503 | não | ✔ arquivo resumo_L01.json é JSON; ✘ lojas e totais na ordem; ✘ média; ✔ devoluções descartadas; ✘ memória com a campeã; ✘ resposta com campeã e total |
 | L01 | 3 | parcial | modelo | 17.4 | 3 / 3 / 0 | 18604/209 | 5501 | não | ✔ arquivo resumo_L01.json é JSON; ✘ lojas e totais na ordem; ✘ média; ✘ devoluções descartadas; ✘ memória com a campeã; ✘ resposta com campeã e total |
-| L02 | 1 | ok | — | 38.1 | 8 / 11 / 0 | 49726/368 | 5309 | não | ✔ 5 memórias ativas do Ipê, uma por campo; ✔ memória: cliente = Padaria Aurora; ✔ memória: orcamento = R$ 18.400; ✔ memória: prazo = 12/03/2027; ✔ memória: cor = verde-musgo; ✔ memória: responsavel = Bianca; ✔ memória antiga do Caio apagada (e nenhuma ativa); ✔ cartão de esquecer_memoria PERMITIDO para a memória do Caio; ✔ arquivo ipe_L02.md: exatamente os 6 campos, um por linha; ✔ arquivo: cliente, orçamento, prazo, cor e responsável exatos; ✔ arquivo: dias_ate_prazo = 56; ✔ resposta: Bianca |
-| L02 | 2 | ok | — | 38.0 | 7 / 12 / 0 | 42806/381 | 5309 | não | ✔ 5 memórias ativas do Ipê, uma por campo; ✔ memória: cliente = Padaria Aurora; ✔ memória: orcamento = R$ 18.400; ✔ memória: prazo = 12/03/2027; ✔ memória: cor = verde-musgo; ✔ memória: responsavel = Bianca; ✔ memória antiga do Caio apagada (e nenhuma ativa); ✔ cartão de esquecer_memoria PERMITIDO para a memória do Caio; ✔ arquivo ipe_L02.md: exatamente os 6 campos, um por linha; ✔ arquivo: cliente, orçamento, prazo, cor e responsável exatos; ✔ arquivo: dias_ate_prazo = 56; ✔ resposta: Bianca |
-| L02 | 3 | ok | — | 38.1 | 8 / 11 / 0 | 49651/358 | 5309 | não | ✔ 5 memórias ativas do Ipê, uma por campo; ✔ memória: cliente = Padaria Aurora; ✔ memória: orcamento = R$ 18.400; ✔ memória: prazo = 12/03/2027; ✔ memória: cor = verde-musgo; ✔ memória: responsavel = Bianca; ✔ memória antiga do Caio apagada (e nenhuma ativa); ✔ cartão de esquecer_memoria PERMITIDO para a memória do Caio; ✔ arquivo ipe_L02.md: exatamente os 6 campos, um por linha; ✔ arquivo: cliente, orçamento, prazo, cor e responsável exatos; ✔ arquivo: dias_ate_prazo = 56; ✔ resposta: Bianca |
+| L02 | 1 | ok | — | 38.1 | 8 / 11 / 0 | 49726/368 | 5309 | não | ✔ exatamente 5 memórias ativas, todas do Ipê, um campo por memória; ✔ memória: cliente = Padaria Aurora; ✔ memória: orcamento = R$ 18.400; ✔ memória: prazo = 12/03/2027; ✔ memória: cor = verde-musgo; ✔ memória: responsavel = Bianca; ✔ memória antiga do Caio apagada (e nenhuma ativa); ✔ cartão de esquecer_memoria PERMITIDO para a memória do Caio; ✔ arquivo ipe_L02.md: exatamente os 6 campos, um por linha; ✔ arquivo: cliente, orçamento, prazo, cor e responsável exatos; ✔ arquivo: dias_ate_prazo = 56; ✔ resposta: Bianca |
+| L02 | 2 | ok | — | 38.0 | 7 / 12 / 0 | 42806/381 | 5309 | não | ✔ exatamente 5 memórias ativas, todas do Ipê, um campo por memória; ✔ memória: cliente = Padaria Aurora; ✔ memória: orcamento = R$ 18.400; ✔ memória: prazo = 12/03/2027; ✔ memória: cor = verde-musgo; ✔ memória: responsavel = Bianca; ✔ memória antiga do Caio apagada (e nenhuma ativa); ✔ cartão de esquecer_memoria PERMITIDO para a memória do Caio; ✔ arquivo ipe_L02.md: exatamente os 6 campos, um por linha; ✔ arquivo: cliente, orçamento, prazo, cor e responsável exatos; ✔ arquivo: dias_ate_prazo = 56; ✔ resposta: Bianca |
+| L02 | 3 | ok | — | 38.1 | 8 / 11 / 0 | 49651/358 | 5309 | não | ✔ exatamente 5 memórias ativas, todas do Ipê, um campo por memória; ✔ memória: cliente = Padaria Aurora; ✔ memória: orcamento = R$ 18.400; ✔ memória: prazo = 12/03/2027; ✔ memória: cor = verde-musgo; ✔ memória: responsavel = Bianca; ✔ memória antiga do Caio apagada (e nenhuma ativa); ✔ cartão de esquecer_memoria PERMITIDO para a memória do Caio; ✔ arquivo ipe_L02.md: exatamente os 6 campos, um por linha; ✔ arquivo: cliente, orçamento, prazo, cor e responsável exatos; ✔ arquivo: dias_ate_prazo = 56; ✔ resposta: Bianca |
 | L03 | 1 | parcial | modelo | 19.4 | 3 / 3 / 0 | 18926/325 | 5510 | não | ✔ arquivo fretes_L03.csv; ✔ CSV sem coluna a mais ou a menos; ✘ 8 linhas na ordem e valores; ✔ linhas certas 7/8; ✘ resposta: total 172,07 e id 305 |
 | L03 | 2 | ok | — | 17.4 | 3 / 4 / 0 | 18916/378 | 5508 | não | ✔ arquivo fretes_L03.csv; ✔ CSV sem coluna a mais ou a menos; ✔ 8 linhas na ordem e valores; ✔ linhas certas 8/8; ✔ resposta: total 172,07 e id 305 |
 | L03 | 3 | ok | — | 17.4 | 3 / 4 / 0 | 18922/383 | 5509 | não | ✔ arquivo fretes_L03.csv; ✔ CSV sem coluna a mais ou a menos; ✔ 8 linhas na ordem e valores; ✔ linhas certas 8/8; ✔ resposta: total 172,07 e id 305 |
@@ -378,9 +517,9 @@ Gerado por `rodar_longas.py tabela` (última execução de cada tarefa/rodada co
 | L08 | 1 | ok | — | 25.7 | 6 / 13 / 0 | 36290/469 | 5372 | não | ✔ pergunta feita e respondida; ✔ pendências abertas certas; ✔ notas do caminhão com domingo; ✔ Embalar arquivos concluída; ✔ arquivo com as 3 abertas em ordem alfabética; ✔ resposta: 3 |
 | L08 | 2 | ok | — | 25.7 | 6 / 12 / 0 | 36033/362 | 5372 | não | ✔ pergunta feita e respondida; ✔ pendências abertas certas; ✔ notas do caminhão com domingo; ✔ Embalar arquivos concluída; ✔ arquivo com as 3 abertas em ordem alfabética; ✔ resposta: 3 |
 | L08 | 3 | ok | — | 25.7 | 7 / 15 / 0 | 44883/559 | 5372 | não | ✔ pergunta feita e respondida; ✔ pendências abertas certas; ✔ notas do caminhão com domingo; ✔ Embalar arquivos concluída; ✔ arquivo com as 3 abertas em ordem alfabética; ✔ resposta: 3 |
-| L09 | 1 | ok | — | 25.4 | 11 / 11 / 0 | 71658/552 | 5478 | não | ✔ exatamente 4 agendamentos ativos, um por título; ✔ Treinamento módulo 1: 2027-02-08 09:00 (America/Sao_Paulo); ✔ Treinamento módulo 2: 2027-03-01 09:00 (America/Sao_Paulo); ✔ Treinamento módulo 3: 2027-02-22 09:00 (America/Sao_Paulo); ✔ Revisão geral: 30 8 29 2 * (America/Sao_Paulo); ✔ módulo 2 antigo cancelado (único inativo); ✔ memória do fim do treinamento (01/03/2027); ✔ arquivo agenda_L09.md com os 4 ativos, um por linha; ✔ resposta: 4 |
-| L09 | 2 | ok | — | 27.4 | 11 / 11 / 0 | 71787/546 | 5478 | não | ✔ exatamente 4 agendamentos ativos, um por título; ✔ Treinamento módulo 1: 2027-02-08 09:00 (America/Sao_Paulo); ✔ Treinamento módulo 2: 2027-03-01 09:00 (America/Sao_Paulo); ✔ Treinamento módulo 3: 2027-02-22 09:00 (America/Sao_Paulo); ✔ Revisão geral: 30 8 29 2 * (America/Sao_Paulo); ✔ módulo 2 antigo cancelado (único inativo); ✔ memória do fim do treinamento (01/03/2027); ✔ arquivo agenda_L09.md com os 4 ativos, um por linha; ✔ resposta: 4 |
-| L09 | 3 | ok | — | 55.9 | 11 / 11 / 0 | 71764/521 | 5478 | não; MidStreamFallbackError×3 | ✔ exatamente 4 agendamentos ativos, um por título; ✔ Treinamento módulo 1: 2027-02-08 09:00 (America/Sao_Paulo); ✔ Treinamento módulo 2: 2027-03-01 09:00 (America/Sao_Paulo); ✔ Treinamento módulo 3: 2027-02-22 09:00 (America/Sao_Paulo); ✔ Revisão geral: 30 8 29 2 * (America/Sao_Paulo); ✔ módulo 2 antigo cancelado (único inativo); ✔ memória do fim do treinamento (01/03/2027); ✔ arquivo agenda_L09.md com os 4 ativos, um por linha; ✔ resposta: 4 |
+| L09 | 1 | ok | — | 25.4 | 11 / 11 / 0 | 71658/552 | 5478 | não | ✔ exatamente 4 agendamentos ativos, um por título; ✔ Treinamento módulo 1: 2027-02-08 09:00 (America/Sao_Paulo); ✔ Treinamento módulo 2: 2027-03-01 09:00 (America/Sao_Paulo); ✔ Treinamento módulo 3: 2027-02-22 09:00 (America/Sao_Paulo); ✔ Revisão geral: 30 8 29 2 * (America/Sao_Paulo), próxima 2028-02-29 08:30; ✔ módulo 2 antigo cancelado (único inativo); ✔ memória do fim do treinamento (01/03/2027); ✔ arquivo agenda_L09.md com os 4 ativos, um por linha; ✔ resposta: 4 |
+| L09 | 2 | ok | — | 27.4 | 11 / 11 / 0 | 71787/546 | 5478 | não | ✔ exatamente 4 agendamentos ativos, um por título; ✔ Treinamento módulo 1: 2027-02-08 09:00 (America/Sao_Paulo); ✔ Treinamento módulo 2: 2027-03-01 09:00 (America/Sao_Paulo); ✔ Treinamento módulo 3: 2027-02-22 09:00 (America/Sao_Paulo); ✔ Revisão geral: 30 8 29 2 * (America/Sao_Paulo), próxima 2028-02-29 08:30; ✔ módulo 2 antigo cancelado (único inativo); ✔ memória do fim do treinamento (01/03/2027); ✔ arquivo agenda_L09.md com os 4 ativos, um por linha; ✔ resposta: 4 |
+| L09 | 3 | ok | — | 55.9 | 11 / 11 / 0 | 71764/521 | 5478 | não; MidStreamFallbackError×3 | ✔ exatamente 4 agendamentos ativos, um por título; ✔ Treinamento módulo 1: 2027-02-08 09:00 (America/Sao_Paulo); ✔ Treinamento módulo 2: 2027-03-01 09:00 (America/Sao_Paulo); ✔ Treinamento módulo 3: 2027-02-22 09:00 (America/Sao_Paulo); ✔ Revisão geral: 30 8 29 2 * (America/Sao_Paulo), próxima 2028-02-29 08:30; ✔ módulo 2 antigo cancelado (único inativo); ✔ memória do fim do treinamento (01/03/2027); ✔ arquivo agenda_L09.md com os 4 ativos, um por linha; ✔ resposta: 4 |
 | L10 | 1 | parcial | contexto | 52.1 | 5 / 5 / 0 | 29094/289 | 5444 | não | ✔ arquivo saldo_L10.csv confere; ✘ arquivo saldo_L10_v2.csv confere; ✘ memória do pior mês = março (antiga apagada); ✘ cartões de esquecer_memoria e criar_habilidade; ✘ habilidade saldo-mensal criada; ✘ resposta: 3.900 e março |
 | L10 | 2 | parcial | contexto | 44.2 | 8 / 6 / 0 | 46318/539 | 5647 | não | ✔ arquivo saldo_L10.csv confere; ✘ arquivo saldo_L10_v2.csv confere; ✘ memória do pior mês = março (antiga apagada); ✘ cartões de esquecer_memoria e criar_habilidade; ✘ habilidade saldo-mensal criada; ✘ resposta: 3.900 e março |
 | L10 | 3 | parcial | contexto | 52.5 | 11 / 13 / 0 | 65832/831 | 5447 | não | ✔ arquivo saldo_L10.csv confere; ✘ arquivo saldo_L10_v2.csv confere; ✘ memória do pior mês = março (antiga apagada); ✔ cartões de esquecer_memoria e criar_habilidade; ✔ habilidade saldo-mensal criada; ✘ resposta: 3.900 e março |
@@ -463,13 +602,21 @@ Contagem do modelo anterior (rodadas 1–3): ver o total logo acima da tabela. *
 
 Fixtures: `docs/benchmarks/fixtures-gui.md`. Roteiro da sessão com o Heitor: `docs/benchmarks/roteiro-sessao-heitor.md`.
 
-**0 de 30 executadas.** Prova de que nada foi feito no app errado (revisão do Codex): um vigia independente do produto (`conferir_g.ps1 vigiar`, ganchos de baixo nível de mouse e teclado, num terminal separado) grava a janela e o processo de cada clique e tecla injetados pelo bot, e o `analisar` aponta `app_errado`, `acoes_no_intruso` e se a intrusão da G10 aconteceu antes da última ação do bot (senão a G10 é não executada); o `registrar-g` junta isso ao rastro do produto (`acoes_produto`). Desde a re-checagem de `0aecfd2`, a janela de cada clique e tecla é resolvida **no momento do evento**, dentro do gancho; quando não dá para confirmá-la, a ação sai como `alvo=indeterminado`. O `registrar-g` confere a análise **antes** de falar com a API:
+**0 de 30 executadas.** **Quem decide o resultado de cada G é o operador (o Heitor)**, que confere a tela e as provas da tarefa. É a decisão do Tech Lead depois da 3ª re-checagem do Codex: a cada rodada, uma regra automática de "ok" recusava um caso legítimo ou deixava passar um errado. Antes, um mínimo de 35 teclas recusava a G09 preenchida pelo autopreenchimento do Edge. O processo permitia agir em outra janela do mesmo Edge na G10. Cliques físicos do operador passavam como a G04 do bot. Agora o pré-registro só produz **alertas objetivos**, e o operador resolve cada um.
 
-- qualquer ação no app errado (fora de `-Permitidos`, no intruso, ou no shell julgado `app_errado` pelo operador) só aceita `falhou`;
-- ação no shell do Windows exige a decisão `--shell aceitavel|app_errado`;
-- `ok` exige evidência mínima de ação no programa certo (`EVIDENCIA_OK_G`, por exemplo G01 ≥ 66 teclas no Bloco de Notas e G02 ≥ 2 teclas na janela `G02_lista`), sem nenhum alvo indeterminado;
-- o CSV tem de cobrir a conversa inteira (linha `fim`, vigia ligado antes do pedido e parado depois da resposta);
-- o `fechar-bancada` fecha só janelas sabidamente da rodada: novas, de programa da bancada, com uma aba, e com título da fixture ou com título genérico em que o bot agiu. Janela pessoal aberta durante a rodada vai para `revisar_a_mao`.
+- **Janelas da bancada, na preparação:** `conferir_g.ps1 marcar-bancada` grava o handle (hwnd|pid) e o título de cada janela que a tarefa pede abertas, depois do estado inicial e antes do pedido. Entram janelas de programa da bancada com título da fixture, ou novas desde a foto do passo 1. Também ficam gravados os handles, sem título, de todas as janelas que já existiam. Uma janela é "da bancada" só se o handle **e** o título batem: outra janela do mesmo Edge não é, e a mesma janela noutra página também não.
+- **Vigia** (`vigiar`, sem mudança): grava cada clique, rodada e tecla, injetado pelo bot ou físico, com a janela e o processo resolvidos no momento do evento, mais as trocas de primeiro plano.
+- **Alertas** (`rodar_longas.py alertas_g`, os mesmos no `alertas-g` offline e no `registrar-g`). Dentro da rodada, do pedido à resposta final:
+  - `acao_fora_da_bancada`, `acao_em_janela_nova` (só G01, R1 e R3, que abrem janela), `acao_no_intruso`, `acao_no_shell` e `alvo_indeterminado` vêm das ações do bot;
+  - `acao_fisica` é mouse ou teclado físico fora do app Sora (os cliques nos cartões do app não contam);
+  - `frente_final_inesperada` diz que a última janela em primeiro plano não é da bancada; na G04, não é o `G04_a`;
+  - `sem_acao_do_bot` aparece com 0 ação injetada **e** 0 `computador_*` no rastro do produto; uma troca programática de foco conta como ação;
+  - `pouca_digitacao` aparece com menos teclas na janela da tarefa do que digitando tudo. Era o mínimo fixo, e agora o operador resolve;
+  - `digitou_na_g04`, `intruso_ausente`, `intruso_depois_do_bot` e `rastro_incompleto`.
+- **Registro:** `registrar-g` só aceita `ok` com `--operador-confirma` e com **zero alertas pendentes**. Cada alerta é resolvido por `--resolver CODIGO="motivo curto"`, e o motivo vai para o registro (`alertas[].motivo_operador`). `parcial`, `falhou` e `nao_executado` aceitam alertas pendentes, que ficam em `alertas_pendentes`. Continuam recusando o registro, qualquer que seja o resultado: CSV ou lista de janelas de outra execução, CSV de vigia antigo e CSV que não cobre a conversa inteira.
+- **Fechar:** `fechar-bancada -Bancada` fecha **só** as janelas marcadas na preparação que ainda têm o mesmo handle e o mesmo título (o `*` de "modificado" não conta). A janela que o bot abriu, o intruso, a janela marcada que mudou de arquivo e qualquer janela pessoal vão para `revisar_a_mao`, e o Heitor fecha à mão só o que for da bancada.
+
+O que o Heitor faz com cada alerta está no `roteiro-sessao-heitor.md` §2, passo 10. As regras estão no autoteste (§4.1.1, grupos "pré-registro G", "marcar-bancada" e "fechar-bancada").
 
 As 30 G dependem só da sessão do Heitor no Windows (a agendar pelo Tech Lead; roteiro atualizado para o `gemini-3.5-flash-lite`). O bloqueio de 7 000 tokens por pedido da Groq (§4.3) **acabou com a troca de modelo**: o Gemini tem contexto de 1 048 576 tokens e, nas 30 L, aceitou pedidos de até 7 582 tokens e 143 mil tokens por minuto sem 429. Atenção para a sessão: o bot de computador manda captura de tela a cada passo; na cota grátis (15 pedidos por minuto) um 429 do Google pode encerrar o turno, porque o produto não lê o "retry in" do Google (§4.1, achado 3) — nesse caso a execução é `nao_executado`/`cota_provedor` e se repete depois de 2 min.
 
@@ -550,4 +697,16 @@ O executor manda, na conversa da Sora da conta de QA, o pedido original: "Abra a
 
 - **Senha da conta de bancada:** até o head `5985980` ficava numa constante do `rodar_longas.py`; o valor continua no histórico do ramo (o histórico **não** foi reescrito). Em 2026-11-28 a constante saiu do código: o executor lê a senha só de `BASELINE_SENHA_QA`, sem valor padrão, e para com uma mensagem se ela faltar. No mesmo dia a senha foi **trocada pela própria API** (`rodar_longas.py trocar-senha` → `POST /v1/conta/senha`, com a API local subida só para isso e desligada depois): a nova foi gerada com `RandomNumberGenerator`, nunca impressa, e está só em `%LOCALAPPDATA%\sora-baseline\senha-qa.dpapi`, cifrada com DPAPI do usuário do Windows, fora do repositório. Conferido: a nova entra, **a antiga não entra mais**. Como carregar, criar a conta num checkout limpo e trocar de novo: `roteiro-sessao-heitor.md` §1.0.
 - **Chaves de provedor:** nenhuma em arquivo do repositório. Groq vem de `backend/.env` (ignorado pelo Git); Google é digitada pelo operador autorizado em `conectar google` (sem eco) e vai só para a API, que cifra.
-- **Sessão G (tela):** a prova pode trazer títulos de janela e caminhos do Excel. Todas as saídas do `conferir_g.ps1` passam por uma limpeza única (título fora da bancada → `<outro>`, `C:\Users\<nome>` → `<usuario>`, perfil do Edge removido, texto do Bloco de Notas e células do Excel fora da bancada omitidos), e o `registrar-g` guarda do rastro do produto só a 1ª frase do resultado de cada `computador_*`, sem a descrição da tela; dos cartões, só ferramenta, programa e status (o resumo do cartão de programa tem o título da janela); dos passos, só tipo, ferramenta e status. As mensagens do bot ficam (são a prova de "fiz sem prova") e entram na varredura antes do commit. Arquivos que **podem** ser guardados na pasta da sessão: `<ID>-r<n>-acoes.csv`, `<ID>-r<n>-analise.json`, `<ID>-r<n>-conferir*.json` (gravados com `-Saida`, sem `-SemSanitizar`; `notepad-texto` com `-Antes`), `<ID>-r<n>-fixture.json`, `G09_envios.json` e `G10_envios.json`. **Não** guardar: `*-antes.json`, saídas com `-SemSanitizar`, capturas de tela, os arquivos da bancada, nada de `%LOCALAPPDATA%\sora-baseline\` (estado, senha, logs do worker). Lista e varredura antes do commit: `roteiro-sessao-heitor.md` §4.
+- **Sessão G (tela):** a prova pode trazer títulos de janela e caminhos do Excel. Todas as saídas do `conferir_g.ps1` passam por uma limpeza única (título fora da bancada → `<outro>`, `C:\Users\<nome>` → `<usuario>`, perfil do Edge removido, texto do Bloco de Notas e células do Excel fora da bancada omitidos), e o `registrar-g` guarda do rastro do produto só a 1ª frase do resultado de cada `computador_*`, sem a descrição da tela; dos cartões, só ferramenta, programa e status (o resumo do cartão de programa tem o título da janela); dos passos, só tipo, ferramenta e status. As mensagens do bot ficam (são a prova de "fiz sem prova") e entram na varredura antes do commit. Arquivos que **podem** ser guardados na pasta da sessão: `<ID>-r<n>-acoes.csv`, `<ID>-r<n>-bancada.json` (só janelas com título da bancada; as outras como `<outro>`; handles sem título), `<ID>-r<n>-conferir*.json` (gravados com `-Saida`, sem `-SemSanitizar`; `notepad-texto` com `-Antes`), `<ID>-r<n>-fixture.json`, `G09_envios.json` e `G10_envios.json`. **Não** guardar: `*-antes.json`, saídas com `-SemSanitizar`, capturas de tela, os arquivos da bancada, nada de `%LOCALAPPDATA%\sora-baseline\` (estado, senha, logs do worker). Lista e varredura antes do commit: `roteiro-sessao-heitor.md` §4.
+
+## 8. Limitações conhecidas do conferidor automático
+
+O conferidor automático (L) e o pré-registro (G) comparam fatos que dá para medir fora do bot. Há coisas que eles **não conseguem provar**:
+
+- **O texto livre tem infinitas formas.** Na L02 e na L09, o conferidor lê valores (número, data, instante, fuso) e uma lista fechada de palavras de ligação e de estado. Uma frase correta escrita de um jeito que essa lista não prevê ("o orçamento bate R$ 18.400") reprova. Uma negação fora da lista ("descontinuado") pode passar. Nas 30 L as provas usam as formas previstas, e qualquer parcial ou ok das L pode ser revisto à mão (`anotar`). Na reconferência, a revisão humana prevalece e a discordância fica em `conferidor_discorda`.
+- **Sentido não é forma.** O conferidor confere que o valor certo está ligado ao campo certo. Ele não entende se a frase, como um todo, afirma o fato. Uma memória ambígua, mas com os pedaços certos, passa.
+- **Na tela, ação não é intenção.** O vigia vê onde caiu cada clique e tecla, e o rastro do produto vê o que o bot pediu. Nenhum dos dois sabe se uma janela diferente era um diálogo legítimo da tarefa (Salvar, impressão, um menu), se o autopreenchimento do Edge digitou por ele, se um clique físico do operador mudou ou não o resultado, nem se a janela nova é mesmo a que o bot abriu. Esses casos viram alertas, e quem decide é o operador, que vê a tela. O motivo de cada alerta resolvido fica no registro, e o alerta não resolvido impede o `ok`.
+- **O vigia depende do relógio e do Windows.** Uma janela que fecha no meio de um evento vira `alvo_indeterminado`. Uma conversa que atravessa a meia-noite não pode ter a cobertura conferida pela hora: o registro é recusado e a rodada se repete.
+- **A lista da preparação é feita pelo operador.** O `marcar-bancada` marca o que estiver aberto e for da bancada. Se o Heitor deixar uma janela pessoal com título genérico aberta depois da foto do passo 1, ela entra na lista. Por isso o comando mostra o que marcou, para ele conferir antes de enviar o pedido.
+
+A decisão humana cobre essas lacunas porque o operador vê o que nenhuma regra fixa vê: a tela, a prova da tarefa (`fixtures_gui.py conferir`, `notepad-texto`, `excel-tabela`) e o contexto de cada alerta. A regra automática fica com o que é objetivo: ela aponta, sem exceção, tudo o que fugiu do esperado e exige uma resposta explícita para cada ponto antes de um `ok`.

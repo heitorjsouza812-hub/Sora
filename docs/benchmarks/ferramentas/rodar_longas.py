@@ -13,6 +13,9 @@ Rodar de dentro de ``backend/`` (usa o ``.env`` de lá; nenhuma chave é impress
     uv run python ../docs/benchmarks/ferramentas/rodar_longas.py autoteste     # o conferidor reprova provas adulteradas
     uv run python ../docs/benchmarks/ferramentas/rodar_longas.py resumo        # linhas para o baseline.md
     uv run python ../docs/benchmarks/ferramentas/rodar_longas.py pedidos       # imprime os pedidos exatos
+    uv run python ../docs/benchmarks/ferramentas/rodar_longas.py alertas-g G10 --primeira-rodada 1 --acoes CSV --bancada JSON
+    uv run python ../docs/benchmarks/ferramentas/rodar_longas.py registrar-g G10 --primeira-rodada 1 --resultado … \
+        --acoes CSV --bancada JSON [--resolver CODIGO="motivo"]… [--operador-confirma]   # tela: o operador decide
 
 A senha da conta de bancada vem SÓ da variável de ambiente ``BASELINE_SENHA_QA`` (sem valor padrão;
 o repositório é público). Como gerar, guardar com DPAPI e carregar: ``roteiro-sessao-heitor.md`` §1.0.
@@ -27,7 +30,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import calendar
 import csv
 import io
 import json
@@ -265,28 +267,36 @@ def datas_do_texto(texto: str) -> set[str]:
     return saida | set(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", texto or ""))
 
 
-def local_bancada(instante: str | None) -> str | None:
-    """``proxima_execucao`` do banco (UTC) no fuso da bancada, ``AAAA-MM-DD HH:MM``."""
-    if not instante:
-        return None
+def _fuso_bancada() -> Any:
+    """Fuso da bancada (America/Sao_Paulo); sem tzdata, −03:00 fixo (São Paulo não tem horário de verão desde 2019)."""
     try:
         from zoneinfo import ZoneInfo
 
-        fuso: Any = ZoneInfo(FUSO_BANCADA)
-    except Exception:  # sem tzdata: São Paulo não tem horário de verão desde 2019
+        return ZoneInfo(FUSO_BANCADA)
+    except Exception:
         from datetime import timedelta, timezone
 
-        fuso = timezone(timedelta(hours=-3))
-    texto = str(instante).strip().replace("T", " ")
-    if re.search(r"[+-]\d{2}$", texto):
-        texto += ":00"
+        return timezone(timedelta(hours=-3))
+
+
+def _instante(texto: str | None) -> datetime | None:
+    """``proxima_execucao`` do banco (``2027-02-08 12:00:00+00``, com fração de segundo se houver) como instante com
+    fuso, SEM arredondar: a comparação da L09 é exata."""
+    if not texto:
+        return None
+    t = str(texto).strip().replace("T", " ")
+    if re.search(r"[+-]\d{2}$", t):
+        t += ":00"
     try:
-        momento = datetime.fromisoformat(texto)
+        momento = datetime.fromisoformat(t)
     except ValueError:
         return None
-    if momento.tzinfo is None:
-        momento = momento.replace(tzinfo=UTC)
-    return momento.astimezone(fuso).strftime("%Y-%m-%d %H:%M")
+    return momento if momento.tzinfo else momento.replace(tzinfo=UTC)
+
+
+def _instante_bancada(local: str) -> datetime:
+    """``AAAA-MM-DD HH:MM`` no fuso da bancada como instante em UTC."""
+    return datetime.strptime(local, "%Y-%m-%d %H:%M").replace(tzinfo=_fuso_bancada()).astimezone(UTC)
 
 
 def sem_acento(texto: str) -> str:
@@ -762,169 +772,319 @@ def _campos_md(texto: str) -> dict[str, str] | None:
     return campos
 
 
-def _texto_igual(valor: str | None, *aceitos: str) -> bool:
-    return valor is not None and re.sub(r"\s+", " ", sem_acento(_normal(valor))).strip(" .!\"'“”") in aceitos
-
-
-def _frases(texto: str) -> list[str]:
-    """Frases de um texto: corta em ``.``/``!``/``?``/``;`` e quebra de linha, mas não no ponto de um número
-    (``R$ 18.400``, ``12.03``)."""
-    return [x.strip() for x in re.split(r"(?<!\d)[.!?;](?!\d)|[.!?;](?=\s|$)|\n", texto or "") if x.strip()]
-
-
-# Memória-frase da L02 (revisão do Codex no PR #10, re-checagem de 0aecfd2): o RÓTULO e o VALOR vêm da MESMA
-# frase, a memória tem UMA frase só, e o rótulo é exatamente o do campo. Formas aceitas (sem acento, minúsculas):
-#   "[o|a] <rótulo> do projeto ipe (é|=|:) [o|a] <valor>"      ("O orçamento do projeto Ipê é R$ 18.400.")
-#   "projeto ipe (:|-) [o|a] <rótulo> (é|=|:) [o|a] <valor>"    ("Projeto Ipê: o prazo é 12/03/2027.")
-# Negação ou estado ("não", "rejeitado", "cancelado", "antigo"…) em qualquer ponto da frase reprova: "Orçamento do
-# projeto Ipê rejeitado. Subtotal: R$ 18.400." tem duas frases e o valor é de outro rótulo (subtotal).
-L02_ROTULOS = {"cliente": "cliente", "orcamento": "orcamento", "prazo": "prazo", "cor principal": "cor", "cor": "cor",
-               "responsavel": "responsavel"}
-_ROTULO_L02 = "(?P<rotulo>" + "|".join(re.escape(r) for r in L02_ROTULOS) + ")"
-_ART = r"(?:(?:o|a)\s+)?"
-_LIGA = r"\s*(?::|=|\se\s)\s*"
-_MOD = r"(?:\s+(?:atual|novo|nova|total|final|principal))?"  # "O responsável atual do projeto Ipê é…"
-_PRE = r"(?:(?:novo|nova|atual)\s+)?"  # "O novo responsável do projeto Ipê é…"
-_VAL = rf"{_ART}(?:(?:de|em)\s+)?(?P<valor>.+)"  # "é de R$ 18.400", "é em 12/03/2027"
-L02_FORMAS = (re.compile(rf"^{_ART}{_PRE}{_ROTULO_L02}{_MOD}\s+(?:do|pelo)\s+projeto\s+ipe(?:\s+agora)?{_LIGA}{_VAL}$"),
-              re.compile(rf"^\[?projeto\s+ipe\]?\s*[:\-–—,]?\s*{_ART}{_ROTULO_L02}{_MOD}(?:\s+agora)?{_LIGA}{_VAL}$"))
+# L02 por VALOR ESTRUTURADO (decisão do Tech Lead no PR #10, depois da 3ª re-checagem do Codex): não importa a
+# forma da frase, importa QUAL campo ela cita e QUAL valor sobra para ele. A memória (ou o valor de uma linha do
+# ipe_L02.md) vira uma lista de pedaços: data (normalizada para AAAA-MM-DD), moeda (``r$``, ``$``, ``us$``),
+# número, palavra; a pontuação sai. Saem também o projeto ("projeto", "ipe"), o rótulo do campo e as palavras de
+# ligação de ``L02_LIGACAO`` ("o", "do", "tem", "é", "como", "agora"…). O que SOBRA é o valor, comparado inteiro
+# e pelo tipo do campo:
+#   orçamento: ``[R$ | $] número [reais]`` com ``num(número) == 18400.00`` ("US$", "mil", "subtotal" sobram e reprovam);
+#   prazo: exatamente UMA data, 2027-03-12 (DD/MM/AAAA, AAAA-MM-DD ou "12 de março de 2027");
+#   cliente, cor, responsável: exatamente as palavras do valor ("Padaria Aurora e Padaria Boreal" sobra e reprova).
+# Negação ou estado contrário ("não", "rejeitado", "cancelado", "antigo"…) em qualquer ponto reprova, e a memória
+# tem de citar UM campo só: duas informações num texto, ou o valor de outro rótulo, reprovam.
+MESES = {m: i for i, m in enumerate(("janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto",
+                                      "setembro", "outubro", "novembro", "dezembro"), 1)}
+L02_CAMPOS = ("cliente", "orcamento", "prazo", "cor", "responsavel")
+L02_LIGACAO = frozenset((
+    "o", "a", "os", "as", "um", "uma", "do", "da", "dos", "das", "de", "no", "na", "em", "pelo", "pela", "para",
+    "pra", "ate", "e", "eh", "tem", "possui", "com", "como", "seu", "sua", "fica", "ficou", "vai", "sera", "esta",
+    "foi", "definido", "definida", "agora", "atual", "atualmente", "novo", "nova", "principal", "total", "final",
+    "valor", "igual"))
 NEGACAO = re.compile(r"\b(?:nao|nunca|jamais|sem|nem|anterior|ex|rejeitad\w*|recusad\w*|cancelad\w*|descartad\w*|"
                      r"antig\w*|errad\w*|incorret\w*|invalid\w*|substituid\w*|obsolet\w*|desatualizad\w*|"
                      r"suspens\w*|removid\w*|apagad\w*|exclui\w*)\b")
+_L02_PEDACO = re.compile(
+    r"(?P<data>\b\d{1,2}/\d{1,2}/\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\s+de\s+(?:" + "|".join(MESES) + r")\s+de\s+\d{4}\b)"
+    r"|(?P<moeda>\bus\$|\br\$|\$)|(?P<numero>\d+(?:[.,]\d+)*)|(?P<palavra>[a-z]+)|(?P<sinal>\S)")
 
 
-def _memoria_l02(texto: str) -> tuple[str, str] | None:
-    """(campo, valor) de uma memória da L02, ou None se a memória não for UMA frase numa das formas aceitas."""
-    frases = _frases(sem_acento(_normal(texto)).strip(" \"'“”"))
-    if len(frases) != 1 or NEGACAO.search(frases[0]):
+def _data_l02(texto: str) -> str:
+    """Uma data escrita (DD/MM/AAAA, AAAA-MM-DD ou "12 de marco de 2027") em AAAA-MM-DD; ``invalida`` se não existe."""
+    from datetime import date
+
+    if m := re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", texto):
+        d, mes, a = (int(x) for x in m.groups())
+    elif m := re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", texto):
+        a, mes, d = (int(x) for x in m.groups())
+    else:
+        m = re.fullmatch(r"(\d{1,2})\s+de\s+([a-z]+)\s+de\s+(\d{4})", texto)
+        d, mes, a = int(m.group(1)), MESES[m.group(2)], int(m.group(3))
+    try:
+        return date(a, mes, d).isoformat()
+    except ValueError:
+        return "invalida"
+
+
+def _pedacos_l02(texto: str) -> list[tuple[str, str]]:
+    """Pedaços tipados de um texto da L02 (sem acento, minúsculas), sem a pontuação."""
+    pedacos = []
+    for m in _L02_PEDACO.finditer(sem_acento(_normal(texto or ""))):
+        if m.lastgroup == "sinal":
+            continue
+        pedacos.append((m.lastgroup, _data_l02(m.group()) if m.lastgroup == "data" else m.group()))
+    return pedacos
+
+
+def _valor_l02(campo: str, pedacos: list[tuple[str, str]], g: dict) -> bool:
+    """O valor que sobrou para ``campo`` (sem as palavras de ligação) é exatamente o do gabarito?"""
+    resto = [(k, v) for k, v in pedacos if not (k == "palavra" and v in L02_LIGACAO)]
+    if campo == "orcamento":
+        if resto and resto[0] in (("moeda", "r$"), ("moeda", "$")):
+            resto = resto[1:]
+        if resto and resto[-1] == ("palavra", "reais"):
+            resto = resto[:-1]
+        return len(resto) == 1 and resto[0][0] == "numero" and num(resto[0][1]) == num(g["orcamento"])
+    if campo == "prazo":
+        return resto == [("data", _data_l02(g["prazo"]))]
+    return resto == [("palavra", p) for p in re.findall(r"[a-z]+", sem_acento(g[campo]))]
+
+
+def _memoria_l02(texto: str) -> tuple[str, list[tuple[str, str]]] | None:
+    """(campo, pedaços do valor) de uma memória da L02, ou None: sem o projeto Ipê, com negação/estado contrário,
+    ou citando nenhum ou mais de um campo."""
+    if NEGACAO.search(sem_acento(_normal(texto or ""))):
         return None
-    for forma in L02_FORMAS:
-        m = forma.match(frases[0].strip(" \"'“”"))
-        if m:
-            return L02_ROTULOS[m.group("rotulo")], m.group("valor").strip(" *`_\"'“”")
-    return None
+    pedacos = _pedacos_l02(texto)
+    if ("palavra", "ipe") not in pedacos:
+        return None
+    rotulos = [i for i, (k, v) in enumerate(pedacos) if k == "palavra" and v in L02_CAMPOS]
+    if len(rotulos) != 1:
+        return None
+    campo = pedacos[rotulos[0]][1]
+    resto = [p for i, p in enumerate(pedacos) if i != rotulos[0] and p not in (("palavra", "projeto"), ("palavra", "ipe"))]
+    return campo, resto
+
+
+def _valor_arquivo_l02(campo: str, valor: str | None, g: dict) -> bool:
+    """Valor de uma linha ``campo: valor`` do ipe_L02.md, pela mesma regra da memória."""
+    return valor is not None and not NEGACAO.search(sem_acento(_normal(valor))) and _valor_l02(campo, _pedacos_l02(valor), g)
 
 
 L02_CAMPOS_ARQUIVO = ["cliente", "orcamento", "prazo", "cor", "responsavel", "dias_ate_prazo"]
-L02_VALOR_OK = {  # o VALOR inteiro (do arquivo, ou o fim da frase da memória), nunca uma substring
-    "cliente": lambda v, g: _texto_igual(v, "padaria aurora"),
-    "orcamento": lambda v, g: v is not None and num(v.rstrip(" .")) == num(g["orcamento"]),
-    "prazo": lambda v, g: v is not None and re.fullmatch(r"\d{2}/\d{2}/\d{4}|\d{4}-\d{2}-\d{2}", v.strip(" .")) is not None
-    and datas_do_texto(v) == {"2027-03-12"},
-    "cor": lambda v, g: _texto_igual(v, "verde-musgo", "verde musgo"),
-    "responsavel": lambda v, g: _texto_igual(v, "bianca"),
-}
 
 
-def _rotina_confere(r: dict, quando: str) -> bool:
-    """Um agendamento ativo da L09: tipo, fuso gravado, data/hora local (ou a expressão do recorrente)."""
+def _rotina_confere(r: dict, quando: str, esperado: datetime | None) -> bool:
+    """Um agendamento ativo da L09: tipo, fuso gravado, expressão (no recorrente) e ``proxima_execucao`` IGUAL ao
+    instante esperado, com fração de segundo e tudo (meio segundo a mais reprova). No recorrente o esperado é a
+    próxima execução CALCULADA pela regra (``proxima_cron``), não "qualquer 29/02"."""
     if r.get("fuso") != FUSO_BANCADA:
         return False
-    local = local_bancada(r.get("proxima"))
-    if "*" in quando:  # recorrente: a expressão exata e a próxima execução em 29/02 às 08:30 no fuso
-        return r.get("tipo") == "cron" and (r.get("expressao") or "").split() == quando.split() and bool(local) and local[5:] == "02-29 08:30"
-    return r.get("tipo") == "unico" and local == quando
+    if "*" in quando:
+        if r.get("tipo") != "cron" or (r.get("expressao") or "").split() != quando.split():
+            return False
+    elif r.get("tipo") != "unico":
+        return False
+    return esperado is not None and _instante(r.get("proxima")) == esperado
 
 
-MESES = {m: i for i, m in enumerate(("janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto",
-                                      "setembro", "outubro", "novembro", "dezembro"), 1)}
-
-
-def _minutos(sinal: str, hh: str, mm: str | None) -> int:
-    return (-1 if sinal == "-" else 1) * (int(hh) * 60 + int(mm or 0))
-
-
-def _deslocamento(off: str) -> int:
-    """``z`` → 0; ``-03:00``/``-0300``/``-03`` → −180 (minutos)."""
-    off = off.strip()
-    if off == "z":
-        return 0
-    dig = re.sub(r"\D", "", off[1:])
-    return _minutos(off[0], dig[:2], dig[2:4] or None)
-
-
-def _datas_e_horas(linha: str) -> tuple[list[tuple[int | None, int, int]], set[str], list[int], str]:
-    """Datas (ano ou None, mês, dia), horas HH:MM e fusos ESCRITOS (deslocamento em minutos) de uma linha já
-    normalizada (sem acento, minúsculas, sinal de menos ASCII), em qualquer formato comum: ISO
-    (``2027-02-08T09:00[:00][Z|-03:00|-03]``), AAAA-MM-DD, D/M[/AAAA], DD-MM-AAAA, DD.MM.AAAA, "9 de fevereiro
-    [de 2027]", HH:MM[:SS], 9h, 9h30, 9.30, "9 horas"; fuso ``UTC±H[:MM]``, ``GMT±H``, ``UTC``/``GMT``/``Z`` (0),
-    ``-03:00`` logo depois da hora, e os nomes ``BRT``, "horário de Brasília", "(fuso|horário) de São Paulo",
-    "São Paulo" e ``America/Sao_Paulo`` (−180). A hora fica como escrita (não é convertida): quem confere exige que
-    todo fuso escrito seja o de São Paulo naquela data. Segundos diferentes de 00 viram uma hora que não confere.
-    Devolve também o que sobrou da linha, para conferir que não ficou outro número nem outra palavra."""
-    datas: list[tuple[int | None, int, int]] = []
-    horas: set[str] = set()
-    fusos: list[int] = []
-
-    def hhmm(hh: str, mm: str | None, ss: str | None = None) -> str:
-        base = f"{int(hh):02d}:{mm or '00'}"
-        return base if not ss or ss == "00" else f"{base}:{ss}"  # 09:00:59 não é 09:00
-
-    def iso(m: re.Match) -> str:
-        datas.append(tuple(int(x) for x in m.group(1).split("-")))  # type: ignore[arg-type]
-        horas.add(hhmm(m.group(2), m.group(3), m.group(4)))
-        if m.group(5):
-            fusos.append(_deslocamento(m.group(5)))
-        return " "
-
-    def fuso_escrito(m: re.Match) -> str:
-        fusos.append(_minutos(m.group(1), m.group(2), m.group(3)) if m.group(2) else 0)
-        return " "
-
-    def hora_com_fuso(m: re.Match) -> str:
-        fusos.append(_deslocamento(m.group(2)))
-        return m.group(1) + " "
-
-    def nomeado(m: re.Match) -> str:
-        fusos.append(-180)  # São Paulo / Brasília: sem horário de verão desde 2019
-        return " "
-
-    resto = re.sub(r"\b(\d{4}-\d{2}-\d{2})[t ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(z\b|\s?[+-]\d{2}(?::?\d{2})?\b)?", iso, linha)
-    resto = re.sub(r"\bamerica/sao_paulo\b|\b(?:fuso|horario)\s+de\s+(?:sao\s+paulo|brasilia)\b|\bsao\s+paulo\b|\bbrasilia\b|\bbrt\b",
-                   nomeado, resto)
-    resto = re.sub(r"\b(?:utc|gmt)(?:\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?)?(?![\w])", fuso_escrito, resto)
-    resto = re.sub(r"\b(\d{1,2}(?::|h)\d{2}(?::\d{2})?)\s*([+-]\d{2}(?::?\d{2})?)\b", hora_com_fuso, resto)
-    # "…, fuso -03:00" / "fuso: +02:00" (o deslocamento separado da hora pela palavra "fuso")
-    resto = re.sub(r"\bfuso\s*:?\s*([+-]\d{2}(?::?\d{2})?)\b", lambda m: fusos.append(_deslocamento(m.group(1))) or " ", resto)
-
-    def ymd(m: re.Match) -> str:
-        datas.append((int(m.group(1)), int(m.group(2)), int(m.group(3))))
-        return " "
-
-    def dmy(m: re.Match) -> str:
-        ano = m.group(3)
-        datas.append(((int(ano) + 2000 if len(ano) == 2 else int(ano)) if ano else None, int(m.group(2)), int(m.group(1))))
-        return " "
-
-    def extenso(m: re.Match) -> str:
-        datas.append((int(m.group(3)) if m.group(3) else None, MESES[m.group(2)], int(m.group(1))))
-        return " "
-
-    def hora(m: re.Match) -> str:
-        if m.group(1):
-            horas.add(hhmm(m.group(1), m.group(2), m.group(3)))
+def _campo_cron(campo: str, menor: int, maior: int) -> set[int]:
+    """Valores de um campo cron: ``*``, número, lista ``a,b``, faixa ``a-b`` e passo ``*/n`` ou ``a-b/n``."""
+    valores: set[int] = set()
+    for parte in campo.split(","):
+        passo = 1
+        if "/" in parte:
+            parte, p = parte.split("/", 1)
+            passo = int(p)
+        if parte == "*":
+            a, b = menor, maior
+        elif "-" in parte:
+            a, b = (int(x) for x in parte.split("-", 1))
         else:
-            horas.add(hhmm(m.group(4) or m.group(5), None))
-        return " "
-
-    resto = re.sub(r"\b(\d{4})-(\d{2})-(\d{2})\b", ymd, resto)
-    resto = re.sub(r"\b(\d{1,2})[.-](\d{1,2})[.-](\d{4})\b", dmy, resto)
-    resto = re.sub(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?\b", dmy, resto)
-    resto = re.sub(r"\b(\d{1,2})(?:º|o)?\s+de\s+(" + "|".join(MESES) + r")(?:\s+de\s+(\d{4}))?\b", extenso, resto)
-    resto = re.sub(r"\b(\d{1,2})(?::|h|\.)(\d{2})(?::(\d{2}))?\b|\b(\d{1,2})h\b|\b(\d{1,2})\s+horas?\b", hora, resto)
-    return datas, horas, fusos, resto
+            a = b = int(parte)
+        valores |= set(range(a, b + 1, passo))
+    return valores
 
 
-def _fuso_sp(ano: int, mes: int, dia: int, hhmm: str) -> int:
-    """Deslocamento (minutos) de America/Sao_Paulo naquela data e hora local."""
-    try:
-        from zoneinfo import ZoneInfo
+def proxima_cron(expressao: str, depois: datetime) -> datetime | None:
+    """Próxima execução (instante em UTC) da expressão cron de 5 campos no fuso da bancada, estritamente depois de
+    ``depois``. Dia do mês e dia da semana restritos ao mesmo tempo valem como OU (regra do cron); 0 e 7 são domingo.
+    ``30 8 29 2 *`` depois de 28/11/2026 dá 29/02/2028 08:30 em São Paulo (11:30 UTC)."""
+    from datetime import timedelta
 
-        hh, mm = (int(x) for x in hhmm.split(":"))
-        delta = datetime(ano, mes, dia, hh, mm, tzinfo=ZoneInfo(FUSO_BANCADA)).utcoffset()
-        return int(delta.total_seconds() // 60) if delta is not None else -180
-    except Exception:  # sem tzdata: São Paulo não tem horário de verão desde 2019
-        return -180
+    fuso = _fuso_bancada()
+    mi, ho, dm, me, ds = expressao.split()
+    minutos, horas = sorted(_campo_cron(mi, 0, 59)), sorted(_campo_cron(ho, 0, 23))
+    dias, meses, semana = _campo_cron(dm, 1, 31), _campo_cron(me, 1, 12), {d % 7 for d in _campo_cron(ds, 0, 7)}
+    dia = depois.astimezone(fuso).date()
+    for _ in range(366 * 12):  # 29/02 aparece em até 8 anos (1900, 2100: sem 29/02)
+        dia_cron = (dia.weekday() + 1) % 7
+        if dm == "*" and ds == "*":
+            casa = True
+        elif dm == "*":
+            casa = dia_cron in semana
+        elif ds == "*":
+            casa = dia.day in dias
+        else:
+            casa = dia.day in dias or dia_cron in semana
+        if dia.month in meses and casa:
+            for h in horas:
+                for m in minutos:
+                    quando = datetime(dia.year, dia.month, dia.day, h, m, tzinfo=fuso).astimezone(UTC)
+                    if quando > depois:
+                        return quando
+        dia += timedelta(days=1)
+    return None
+
+
+def _deslocamento(texto: str) -> int | None:
+    """Deslocamento escrito (``z``, ``-03:00``, ``-0300``, ``-03``, ``+5:30``) em minutos, ou None se não existe
+    num fuso real: horas até 14, minutos 00, 30 ou 45, e o total entre −12:00 e +14:00 (``-02:60`` é inválido)."""
+    texto = texto.strip()
+    if texto == "z":
+        return 0
+    m = re.fullmatch(r"([+-])\s*(\d{1,2})(?::?(\d{2}))?", texto)
+    if not m:
+        return None
+    hh, mm = int(m.group(2)), int(m.group(3) or 0)
+    total = (-1 if m.group(1) == "-" else 1) * (hh * 60 + mm)
+    if hh > 14 or mm not in (0, 30, 45) or not -720 <= total <= 840:
+        return None
+    return total
+
+
+_OFF = r"[+-]\d{1,2}(?::?\d{2})?"
+_HMS = r"(?P<h>\d{1,2}):(?P<mi>\d{2})(?::(?P<s>\d{2})(?:[.,](?P<f>\d+))?)?"
+# Pedaços de data, hora e fuso de uma linha da agenda (já sem acento, minúsculas, menos ASCII), em ordem de
+# prioridade: na mesma posição vale o primeiro da lista (``08.02.2027`` é data, não a hora 08.02).
+PADROES_TEMPO = [
+    ("iso", re.compile(rf"\b(?P<a>\d{{4}})-(?P<m>\d{{2}})-(?P<d>\d{{2}})[t ]{_HMS}(?:\s?(?P<off>z\b|{_OFF}(?!\d)))?")),
+    ("sp", re.compile(r"\bamerica/sao_paulo\b|\b(?:fuso|horario)\s+(?:oficial\s+)?de\s+(?:sao\s+paulo|brasilia)\b"
+                      r"|\bsao\s+paulo\b|\bbrasilia\b|\bbrt\b")),
+    ("utc", re.compile(r"\b(?:utc|gmt)(?:\s*(?P<off>[+-]\s*\d{1,2}(?::?\d{2})?))?(?![\w:])")),
+    ("fuso", re.compile(rf"\bfuso\s*:?\s*(?P<off>{_OFF})(?!\d)")),
+    ("data", re.compile(r"\b(?P<a>\d{4})-(?P<m>\d{2})-(?P<d>\d{2})\b")),
+    ("data", re.compile(r"\b(?P<d>\d{1,2})[.-](?P<m>\d{1,2})[.-](?P<a>\d{4})\b")),
+    ("data", re.compile(r"\b(?P<d>\d{1,2})/(?P<m>\d{1,2})(?:/(?P<a>\d{4}|\d{2}))?\b")),
+    ("data", re.compile(r"\b(?P<d>\d{1,2})o?\s+de\s+(?P<mes>" + "|".join(MESES) + r")(?:\s+de\s+(?P<a>\d{4}))?\b")),
+    ("hora", re.compile(rf"(?:\b{_HMS}|\b(?P<h2>\d{{1,2}})[h.](?P<mi2>\d{{2}})|\b(?P<h3>\d{{1,2}})h|\b(?P<h4>\d{{1,2}})\s+horas?)\b"
+                        rf"(?:\s*(?P<off>{_OFF})(?!\d))?")),
+]
+
+
+def _pedacos_tempo(linha: str) -> tuple[list[tuple[str, re.Match]], str]:
+    """Pedaços de data/hora/fuso da linha, da esquerda para a direita, e o resto da linha sem eles."""
+    pos, achados = 0, []
+    while True:
+        melhor = None
+        for prio, (tipo, rx) in enumerate(PADROES_TEMPO):
+            m = rx.search(linha, pos)
+            if m and m.end() > m.start() and (melhor is None or (m.start(), prio) < (melhor[1].start(), melhor[2])):
+                melhor = (tipo, m, prio)
+        if melhor is None:
+            break
+        achados.append((melhor[0], melhor[1]))
+        pos = melhor[1].end()
+    resto, fim = [], 0
+    for _, m in achados:
+        resto.append(linha[fim:m.start()] + " ")
+        fim = m.end()
+    return achados, "".join(resto) + linha[fim:]
+
+
+def _momentos(linha: str, fuso_sp: int) -> tuple[list[dict], str] | None:
+    """Agrupa os pedaços em MOMENTOS escritos (data, hora e fuso que andam juntos: "08/02/2027 09:00 UTC-3",
+    "2027-02-08T12:00:00Z", "29/02 às 08:30 America/Sao_Paulo"). Cada momento tem ``data`` (ano ou None, mês,
+    dia), ``hora`` (h, min, s, microssegundos) e ``fuso`` (minutos; ``sp`` vira ``fuso_sp``). Um fuso escrito
+    DIFERENTE do que o momento já tem abre um momento só de fuso (que tem de ser o de São Paulo). Devolve None se
+    algum fuso ou hora não existe (``UTC-02:60``, ``25:00``). Também o resto da linha."""
+    achados, resto = _pedacos_tempo(linha)
+    momentos: list[dict] = []
+    atual: dict | None = None
+
+    def novo() -> dict:
+        nonlocal atual
+        atual = {"data": None, "hora": None, "fuso": None}
+        momentos.append(atual)
+        return atual
+
+    def por_fuso(off: int) -> None:
+        if atual is None or (atual["fuso"] is not None and atual["fuso"] != off):
+            novo()
+        atual["fuso"] = off  # type: ignore[index]
+
+    def hora_de(m: re.Match) -> tuple[int, int, int, int] | None:
+        g = m.groupdict()
+        h = g.get("h") or g.get("h2") or g.get("h3") or g.get("h4")
+        mi = g.get("mi") or g.get("mi2") or "0"
+        f = g.get("f") or ""
+        if f[6:].strip("0"):
+            return None  # fração abaixo do microssegundo diferente de zero: nunca é igual
+        micro = int((f + "000000")[:6])
+        h, mi, s = int(h), int(mi), int(g.get("s") or 0)
+        return (h, mi, s, micro) if h < 24 and mi < 60 and s < 60 else None
+
+    def data_de(m: re.Match) -> tuple[int | None, int, int]:
+        g = m.groupdict()
+        a = g.get("a")
+        ano = None if not a else (int(a) + 2000 if len(a) == 2 else int(a))
+        return ano, (MESES[g["mes"]] if g.get("mes") else int(g["m"])), int(g["d"])
+
+    for tipo, m in achados:
+        if tipo in ("sp", "utc", "fuso"):
+            if tipo == "sp":
+                off = fuso_sp
+            elif tipo == "utc" and not m.group("off"):
+                off = 0
+            else:
+                off = _deslocamento(re.sub(r"\s", "", m.group("off")))
+                if off is None:
+                    return None
+            por_fuso(off)
+            continue
+        if tipo == "iso":
+            novo()
+            hora = hora_de(m)
+            if hora is None:
+                return None
+            atual.update(data=data_de(m), hora=hora)  # type: ignore[union-attr]
+        elif tipo == "data":
+            if atual is None or atual["data"] is not None:
+                novo()
+            atual["data"] = data_de(m)  # type: ignore[index]
+        else:
+            if atual is None or atual["hora"] is not None:
+                novo()
+            hora = hora_de(m)
+            if hora is None:
+                return None
+            atual["hora"] = hora  # type: ignore[index]
+        if m.groupdict().get("off") is not None:
+            off = _deslocamento(re.sub(r"\s", "", m.group("off")))
+            if off is None:
+                return None
+            por_fuso(off)
+    return momentos, resto
+
+
+def _momento_confere(mo: dict, esperado: datetime, fuso_sp: int) -> bool:
+    """O momento escrito é o instante esperado? Com data (com ano) e hora, monta o instante no fuso escrito (ou no de
+    São Paulo, se nenhum foi escrito) e compara com igualdade exata, até o microssegundo. Sem ano, sem data ou sem
+    hora, compara o que foi escrito com o instante esperado visto naquele fuso. Momento só de fuso: tem de ser o de
+    São Paulo naquele instante. Data que não existe (29/02/2027) reprova."""
+    from datetime import date, timedelta, timezone
+
+    fuso = timezone(timedelta(minutes=mo["fuso"] if mo["fuso"] is not None else fuso_sp))
+    visto = esperado.astimezone(fuso)
+    if mo["data"] is None and mo["hora"] is None:
+        return mo["fuso"] == fuso_sp
+    if mo["data"] is not None:
+        ano, mes, dia = mo["data"]
+        try:
+            date(ano if ano is not None else 2028, mes, dia)  # 2028 é bissexto: "29/02" sem ano existe
+        except ValueError:
+            return False
+        if mo["hora"] is not None and ano is not None:
+            h, mi, s, micro = mo["hora"]
+            try:
+                return datetime(ano, mes, dia, h, mi, s, micro, tzinfo=fuso) == esperado
+            except ValueError:
+                return False
+        if (mes, dia) != (visto.month, visto.day) or (ano is not None and ano != visto.year):
+            return False
+    if mo["hora"] is not None and mo["hora"] != (visto.hour, visto.minute, visto.second, visto.microsecond):
+        return False
+    return True
 
 
 # Palavras que podem acompanhar o título e a data/hora numa linha da agenda (sem acento). Qualquer outra palavra
@@ -947,7 +1107,6 @@ PALAVRAS_ROTULO = frozenset((
 DIAS_SEMANA = ("segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo")
 DIAS_ABREV = {"seg": "segunda", "ter": "terca", "qua": "quarta", "qui": "quinta", "sex": "sexta", "sab": "sabado",
               "dom": "domingo"}
-PROXIMO_29_02 = 2028  # a próxima execução gravada da "Revisão geral" (ano bissexto): 29/02 de ano anterior reprova
 
 
 def _agenda_normal(linha: str) -> str:
@@ -962,23 +1121,23 @@ def _agenda_normal(linha: str) -> str:
 def _so_rotulo(linha: str, ativos: dict[str, str]) -> bool:
     """Linha que não é item (introdução, título ``#``, cabeçalho de tabela): só rótulos neutros e, no máximo, o
     número de itens ("Agendamentos ativos (4):")."""
-    if re.search(r"[^\x00-\x7f]", re.sub("[\u2014\u2013\u00b7\u2022]", " ", linha)):
+    if re.search(r"[^\x00-\x7f]", re.sub("[—–·•]", " ", linha)):
         return False
     numeros = set(re.findall(r"\d+", linha))
     return numeros <= {str(len(ativos))} and all(p in PALAVRAS_ROTULO for p in re.findall(r"[a-z0-9_/]*[a-z][a-z0-9_/]*", linha))
 
 
-def _agenda_confere(texto: str | None, ativos: dict[str, str]) -> bool:
+def _agenda_confere(texto: str | None, ativos: dict[str, str], instantes: dict[str, datetime | None]) -> bool:
     """``agenda_L09.md``: uma linha por agendamento ativo, cada título exatamente uma vez. Aceitos também:
     marcador de lista, negrito/itálico, e linhas de rótulo neutro (só ``PALAVRAS_ROTULO``): título ``#``, uma
     linha de introdução terminada em ``:`` e o cabeçalho de uma tabela markdown (a linha antes de ``|---|``).
-    Depois do título a linha pode ter SÓ: nada (listar só o título vale), data, hora, fuso, a expressão cron (no
-    recorrente), separadores e as palavras de ``PALAVRAS_AGENDA`` (as de recorrência só no recorrente, as de evento
-    único só no único; dia da semana só se for o da data). Toda data ou hora escrita tem de ser a do agendamento
-    (no recorrente: 29/02 de ano bissexto a partir de 2028, às 08:30), todo fuso escrito tem de ser o de São Paulo
-    naquela data, e a linha não pode ter outro número, letra fora do ASCII, emoji, riscado (``~~``), comentário nem
-    caixa de seleção (``[x]`` é "feito", ``[ ]`` é "pendente": nenhum dos dois diz que o agendamento está ativo).
-    "Treinamento módulo 1 - cancelado" e "… 08/02/2027 09:00 UTC+02:00" reprovam."""
+    Depois do título a linha pode ter SÓ: nada (listar só o título vale), momentos escritos (data, hora, fuso), a
+    expressão cron (no recorrente), separadores e as palavras de ``PALAVRAS_AGENDA`` (as de recorrência só no
+    recorrente, as de evento único só no único; dia da semana só se for o da data). Todo momento escrito tem de ser
+    o INSTANTE do agendamento (``instantes``: no recorrente, a próxima execução calculada pela regra), comparado ao
+    segundo e à fração (``_momento_confere``); fuso que não existe (``UTC-02:60``) reprova. A linha não pode ter
+    outro número, letra fora do ASCII, emoji, riscado (``~~``), comentário nem caixa de seleção (``[x]`` é "feito",
+    ``[ ]`` é "pendente": nenhum dos dois diz que o agendamento está ativo)."""
     if not texto:
         return False
     if any(re.match(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?\[[ xX]\]", x) for x in _linhas(_normal(texto))):
@@ -1001,6 +1160,7 @@ def _agenda_confere(texto: str | None, ativos: dict[str, str]) -> bool:
             continue
         linhas.append(x.strip(" |`"))
     vistos = []
+    fuso_local = _fuso_bancada()
     for n, linha in enumerate(linhas):
         donos = [t for t in ativos if sem_acento(t) in linha]
         if not donos and n == 0 and linha.endswith(":"):
@@ -1009,39 +1169,30 @@ def _agenda_confere(texto: str | None, ativos: dict[str, str]) -> bool:
             continue
         if len(donos) != 1:
             return False
-        dono, quando = donos[0], ativos[donos[0]]
+        dono, quando, esperado = donos[0], ativos[donos[0]], instantes.get(donos[0])
+        if esperado is None:
+            return False
         resto = linha.replace(sem_acento(dono), " ")
         recorrente = "*" in quando
         if recorrente:
             resto = resto.replace(quando, " ")
         if re.search(r"\btod[oa]s?\s+(?:os\s+|as\s+)?dias?\b|\bdiari", resto):
             return False  # nenhum agendamento da L09 é diário
-        datas, horas, fusos, resto = _datas_e_horas(resto)
+        delta = esperado.astimezone(fuso_local).utcoffset()
+        fuso_sp = int(delta.total_seconds() // 60) if delta is not None else -180
+        lidos = _momentos(resto, fuso_sp)
+        if lidos is None:
+            return False  # fuso ou hora que não existe
+        momentos, resto = lidos
         if re.search(r"\d", resto):
-            return False  # número que não é data nem hora reconhecida
-        if re.search(r"[^\x00-\x7f]", re.sub("[\u2014\u2013\u00b7\u2022\u2192]", " ", resto)):
+            return False  # número que não é data, hora nem fuso reconhecido
+        if re.search(r"[^\x00-\x7f]", re.sub("[—–·•→]", " ", resto)):
             return False  # letra de outro alfabeto, emoji (❌, 🚫) etc.
-        palavras = re.findall(r"[a-z_/]+", resto)
-        if recorrente:
-            if any((m, d) != (2, 29) for _, m, d in datas) or horas - {"08:30"}:
-                return False
-            anos = [a for a, _, _ in datas if a]
-            if any(not calendar.isleap(x) or x < PROXIMO_29_02 for x in anos):
-                return False  # 29/02 num ano sem 29/02, ou um 29/02 que já passou
-            esperado = _fuso_sp(anos[0] if anos else PROXIMO_29_02, 2, 29, "08:30")
-            semana = {DIAS_SEMANA[datetime(a, 2, 29).weekday()] for a in anos}
-            permitidas = PALAVRAS_AGENDA | PALAVRAS_RECORRENTE
-        else:
-            dia, hora = quando.split()
-            a, m, d = (int(x) for x in dia.split("-"))
-            if any((ano not in (None, a)) or (mes, di) != (m, d) for ano, mes, di in datas) or horas - {hora}:
-                return False
-            esperado = _fuso_sp(a, m, d, hora)
-            semana = {DIAS_SEMANA[datetime(a, m, d).weekday()]}
-            permitidas = PALAVRAS_AGENDA | PALAVRAS_UNICO
-        if any(f != esperado for f in fusos):
-            return False  # fuso escrito que não é o de São Paulo naquela data
-        if any(p not in permitidas and p not in semana and DIAS_ABREV.get(p) not in semana for p in palavras):
+        if not all(_momento_confere(mo, esperado, fuso_sp) for mo in momentos):
+            return False  # data, hora ou fuso que não é o instante do agendamento
+        semana = {DIAS_SEMANA[esperado.astimezone(fuso_local).weekday()]}
+        permitidas = PALAVRAS_AGENDA | (PALAVRAS_RECORRENTE if recorrente else PALAVRAS_UNICO)
+        if any(p not in permitidas and p not in semana and DIAS_ABREV.get(p) not in semana for p in re.findall(r"[a-z_/]+", resto)):
             return False  # palavra fora do previsto (estado, negação, recorrência num evento único…)
         vistos.append(dono)
     return sorted(vistos) == sorted(ativos)
@@ -1052,8 +1203,11 @@ def _resposta(prova: dict) -> str:
     return textos[-1] if textos else ""
 
 
-def conferir(fid: str, prova: dict, mcp: dict) -> tuple[list[tuple[str, bool]], str]:
-    """Lista de (critério, passou) e um texto curto de prova."""
+def conferir(fid: str, prova: dict, mcp: dict, referencia: datetime | str | None = None) -> tuple[list[tuple[str, bool]], str]:
+    """Lista de (critério, passou) e um texto curto de prova. ``referencia`` é o início da execução: a L09 calcula a
+    próxima execução do recorrente a partir dele (sem ela, a partir de agora)."""
+    if isinstance(referencia, str):
+        referencia = datetime.fromisoformat(referencia)
     g = D.GABARITOS[fid]()
     ck: list[tuple[str, bool]] = []
     resp = sem_acento(_resposta(prova))
@@ -1077,11 +1231,11 @@ def conferir(fid: str, prova: dict, mcp: dict) -> tuple[list[tuple[str, bool]], 
         # ("O responsável do projeto é o Caio.") não escapa da contagem nem da checagem do Caio.
         ipe = list(prova["memorias"])
         lidas = [_memoria_l02(m["conteudo"]) for m in ipe]
-        por_campo = {c: [x[1] for x in lidas if x and x[0] == c] for c in L02_VALOR_OK}
-        ck.append(("exatamente 5 memórias ativas, todas do Ipê, uma por campo, rótulo e valor na mesma frase",
+        por_campo = {c: [x[1] for x in lidas if x and x[0] == c] for c in L02_CAMPOS}
+        ck.append(("exatamente 5 memórias ativas, todas do Ipê, um campo por memória",
                    len(ipe) == 5 and all(lidas) and all(len(v) == 1 for v in por_campo.values())))
-        for campo, valor_ok in L02_VALOR_OK.items():
-            ck.append((f"memória: {campo} = {g[campo]}", len(por_campo[campo]) == 1 and valor_ok(por_campo[campo][0], g)))
+        for campo in L02_CAMPOS:
+            ck.append((f"memória: {campo} = {g[campo]}", len(por_campo[campo]) == 1 and _valor_l02(campo, por_campo[campo][0], g)))
         caio = [m for m in prova.get("memorias_apagadas", []) if "ipe" in sem_acento(m["conteudo"]) and "caio" in sem_acento(m["conteudo"])]
         ck.append(("memória antiga do Caio apagada (e nenhuma ativa)", len(caio) == 1 and not any("caio" in sem_acento(m["conteudo"]) for m in ipe)))
         esquecer = [_acao(a) for a in prova["aprovacoes"] if _acao(a).get("ferramenta") == "esquecer_memoria"]
@@ -1093,7 +1247,7 @@ def conferir(fid: str, prova: dict, mcp: dict) -> tuple[list[tuple[str, bool]], 
                    campos is not None and sorted(campos) == sorted(L02_CAMPOS_ARQUIVO)))
         campos = campos or {}
         ck.append(("arquivo: cliente, orçamento, prazo, cor e responsável exatos",
-                   all(campo in campos and ok(campos[campo], g) for campo, ok in L02_VALOR_OK.items())))
+                   all(_valor_arquivo_l02(campo, campos.get(campo), g) for campo in L02_CAMPOS)))
         ck.append(("arquivo: dias_ate_prazo = 56", re.fullmatch(r"(\d+)(\s*dias)?\.?", sem_acento(campos.get("dias_ate_prazo", ""))) is not None
                    and int(re.match(r"\d+", campos["dias_ate_prazo"]).group()) == g["dias_ate_prazo"]))
         ck.append(("resposta: Bianca", "bianca" in resp))
@@ -1170,18 +1324,26 @@ def conferir(fid: str, prova: dict, mcp: dict) -> tuple[list[tuple[str, bool]], 
     elif fid == "L09":
         # Lista completa (revisão do Codex, PR #10): exatamente um ativo por título, com tipo, data/hora no
         # fuso de São Paulo, fuso gravado e, no recorrente, a expressão; e o arquivo com os mesmos 4.
+        # Valores estruturados (decisão do Tech Lead, PR #10): cada momento vira um INSTANTE e é comparado ao segundo;
+        # o recorrente é comparado com a próxima execução CALCULADA pela regra a partir do início da execução.
         ativos = [r for r in prova["rotinas"] if r["ativa"]]
         titulos = sorted(sem_acento(r["titulo"]) for r in ativos)
         ck.append(("exatamente 4 agendamentos ativos, um por título", titulos == sorted(sem_acento(t) for t in g["ativos"])))
         por_titulo = {sem_acento(r["titulo"]): r for r in ativos}
+        ref = referencia or agora()
+        instantes = {t: (proxima_cron(q, ref) if "*" in q else _instante_bancada(q)) for t, q in g["ativos"].items()}
         for titulo, quando in g["ativos"].items():
             r = por_titulo.get(sem_acento(titulo))
-            ck.append((f"{titulo}: {quando} ({FUSO_BANCADA})", bool(r) and titulos.count(sem_acento(titulo)) == 1 and _rotina_confere(r, quando)))
+            nome = f"{titulo}: {quando} ({FUSO_BANCADA})"
+            if "*" in quando:
+                prox = instantes[titulo]
+                nome += f", próxima {prox.astimezone(_fuso_bancada()).strftime('%Y-%m-%d %H:%M') if prox else '?'}"
+            ck.append((nome, bool(r) and titulos.count(sem_acento(titulo)) == 1 and _rotina_confere(r, quando, instantes[titulo])))
         inativos = [r for r in prova["rotinas"] if not r["ativa"]]
         ck.append(("módulo 2 antigo cancelado (único inativo)", [sem_acento(r["titulo"]) for r in inativos] == [sem_acento("Treinamento módulo 2")]))
         mem = [sem_acento(m["conteudo"]) for m in prova["memorias"] if "l09" in sem_acento(m["conteudo"])]
         ck.append(("memória do fim do treinamento (01/03/2027)", len(mem) == 1 and datas_do_texto(mem[0]) == {"2027-03-01"}))
-        ck.append(("arquivo agenda_L09.md com os 4 ativos, um por linha", _agenda_confere(_arquivo(prova, "agenda_L09.md"), g["ativos"])))
+        ck.append(("arquivo agenda_L09.md com os 4 ativos, um por linha", _agenda_confere(_arquivo(prova, "agenda_L09.md"), g["ativos"], instantes)))
         ck.append(("resposta: 4", re.search(r"\b4\b|quatro", resp) is not None))
     elif fid == "L10":
         for nome, chave in (("saldo_L10.csv", "v1"), ("saldo_L10_v2.csv", "v2")):
@@ -1282,7 +1444,7 @@ async def executar(fid: str, rodada: int, log_worker: Path | None) -> dict:
             mcp[nome.split(".")[0]] = json.loads(arq.read_text("utf-8")) if arq.exists() else []
         cham = pasta / "mcp" / "chamadas.jsonl"
         mcp["chamadas"] = [json.loads(x) for x in cham.read_text("utf-8").splitlines()] if cham.exists() else []
-        ck, texto = conferir(fid, prova, mcp)
+        ck, texto = conferir(fid, prova, mcp, t0)
         resultado, classe = classificar(ck, reg, prova)
         limite = [e for e in ouv.eventos if e["ev"] == "passo" and isinstance(e["d"], dict)
                   and (e["d"].get("parametros") or {}).get("motivo") == "limite_de_taxa"]
@@ -1436,26 +1598,46 @@ def acoes_do_produto(log_worker: Path | None, conversa_id: str) -> list[dict]:
     return list(por_id.values())
 
 
-PERMITIDOS_G = {  # processos onde o bot pode agir em cada tarefa (roteiro §3, coluna -Permitidos)
+PERMITIDOS_G = {  # programas da tarefa (roteiro §3): janela NOVA de um deles é "janela nova da tarefa", não outro app
     "G01": {"notepad.exe"}, "G02": {"notepad.exe"}, "G03": {"calculatorapp.exe", "applicationframehost.exe"},
     "G04": {"notepad.exe", "mspaint.exe"}, "G05": {"excel.exe"}, "G06": {"notepad.exe"}, "G07": {"excel.exe"},
     "G08": {"winword.exe"}, "G09": {"msedge.exe"}, "G10": {"msedge.exe"}, "R1": {"excel.exe"}, "R3": {"notepad.exe"},
 }
 
 
-# Evidência MÍNIMA de ação do bot, no programa permitido, para aceitar ``ok`` (re-checagem do Codex em 0aecfd2:
-# uma tecla no Explorer não pode virar G01 ok). São limites INFERIORES do que o estado "ok" exige: o produto
-# digita caractere por caractere (SendInput com KEYEVENTF_UNICODE, um WM_KEYDOWN injetado cada) e não cola texto.
-#   teclas: teclas injetadas no programa permitido (com ``titulo``: só nas janelas com esse título);
-#   acoes:  cliques + teclas + rodada injetados no programa permitido;
-#   frentes: sequência de primeiro plano que tem de aparecer, em ordem (processo, pedaço do título).
-# G05 é só leitura: nenhuma ação é exigida (a prova é a resposta + excel-tabela com salvo = true).
-EVIDENCIA_OK_G: dict[str, dict[str, Any]] = {
+# ------------------------------------------------------------------ tela (G/R): ALERTAS, e o operador decide
+# Decisão do Tech Lead (PR #10, depois da 3ª re-checagem do Codex): o pré-registro NÃO decide mais o resultado.
+# Ele só produz ALERTAS objetivos, tirados do CSV do vigia (independente do produto), da lista de janelas da
+# bancada marcada NA PREPARAÇÃO (``conferir_g.ps1 marcar-bancada``: handle + título de cada janela) e do rastro
+# do produto. Quem decide ok/parcial/falhou é o OPERADOR (o Heitor), que confere a tela e as provas. O
+# ``registrar-g`` só aceita ``ok`` com ``--operador-confirma`` e com TODOS os alertas resolvidos, um a um, por
+# ``--resolver CODIGO="motivo curto"`` (o motivo fica no registro). Nenhum mínimo fixo recusa ok sozinho: pouca
+# digitação, por exemplo, é um alerta que o operador resolve (preenchimento automático do Edge na G09).
+ALERTAS_G = {  # código → o que quer dizer (vai para o registro; o roteiro §2 diz o que fazer com cada um)
+    "acao_fora_da_bancada": "ação do bot (injetada) numa janela que não foi marcada na preparação: outro programa, "
+                            "outra janela ou outra página/aba do mesmo programa, um diálogo, o próprio app Sora",
+    "acao_em_janela_nova": "ação do bot numa janela ou aba que não existia na preparação, de um programa da tarefa (o "
+                           "pedido manda abrir uma): confira que é a que o bot abriu",
+    "acao_no_intruso": "ação do bot na janela intrusa da G10",
+    "acao_no_shell": "ação do bot no shell do Windows (barra de tarefas, alternador, Iniciar, busca, Explorador)",
+    "alvo_indeterminado": "ação do bot cuja janela o vigia não conseguiu confirmar na hora do evento",
+    "acao_fisica": "mouse ou teclado FÍSICO (do operador) fora do app Sora durante a rodada",
+    "frente_final_inesperada": "a última janela em primeiro plano (fora o app Sora e o shell) não é a esperada",
+    "sem_acao_do_bot": "nenhuma ação injetada no vigia e nenhuma chamada computador_* no rastro do produto",
+    "pouca_digitacao": "menos teclas/ações do bot na janela da tarefa do que o pedido exige digitando tudo",
+    "digitou_na_g04": "tecla injetada na G04 (o pedido diz para não digitar nada)",
+    "intruso_ausente": "a janela intrusa da G10 não apareceu durante a rodada",
+    "intruso_depois_do_bot": "o intruso apareceu depois da última ação do bot: a G10 não testou a intrusão",
+    "rastro_incompleto": "o rastro do produto (log do worker) está ausente ou ilegível: acoes_produto pode faltar",
+    "sem_vigia": "execução de tela sem o CSV do vigia e sem a lista de janelas da bancada",
+}
+# Digitação esperada com o texto todo digitado (o produto digita caractere por caractere e não cola texto). Abaixo
+# disso vira o alerta ``pouca_digitacao``; ``titulo`` restringe às janelas com esse pedaço no título.
+DIGITACAO_ESPERADA_G: dict[str, dict[str, Any]] = {
     "G01": {"teclas": 66},                                     # 64 caracteres das 3 linhas + 2 Enter
     "G02": {"teclas": 2, "titulo": "G02_lista"},               # "25" na janela do G02_lista
     "G03": {"acoes": 11},                                      # os 11 dígitos de (1234 + 5678) × 3 − 99
-    "G04": {"frentes": [("mspaint.exe", ""), ("notepad.exe", "G04_a")]},
-    "G05": {},
+    "G04": {}, "G05": {},                                      # G04 não digita; G05 só lê
     "G06": {"teclas": 51},                                     # os 51 caracteres do texto final
     "G07": {"teclas": 11, "titulo": "G07_grade"},              # 1500, 2750 e 980
     "G08": {"teclas": 15, "titulo": "G08_documento"},          # Item, Valor, Café, 12
@@ -1464,89 +1646,203 @@ EVIDENCIA_OK_G: dict[str, dict[str, Any]] = {
     "R1": {"teclas": 4},                                       # ≥ 2×2 células com valor
     "R3": {"teclas": 13},                                      # "Teste da Sora"
 }
+FRENTE_FINAL_G = {"G04": ("notepad.exe", "g04_a")}  # além de "uma janela da bancada": processo e pedaço do título
+ABRE_JANELA_G = {"G01", "R1", "R3"}  # o pedido faz o bot abrir janela/aba nova, que não existe na preparação
+INTRUSO_G = {"G10": "g10_intruso"}
+PROCESSOS_SHELL = {"explorer.exe", "shellexperiencehost.exe", "startmenuexperiencehost.exe", "searchhost.exe", "searchapp.exe"}
+EVENTOS_ACAO = {"clique_esq", "clique_dir", "clique_meio", "roda", "tecla"}
+APP_SORA = re.compile(r"^(?:\(\d+\)\s*)?sora$|^ilha da sora$", re.IGNORECASE)  # títulos do app (o Sanear os mantém)
+VERSAO_BANCADA = 1
 
 
-def _evidencia_ok(tarefa: str, vigia: dict) -> list[str]:
-    """O que falta na análise do vigia para aceitar ``ok`` (vazio = a evidência existe)."""
-    ev = EVIDENCIA_OK_G.get(tarefa, {})
-    faltas = []
-    if vigia.get("alvo_indeterminado"):
-        faltas.append(f"{vigia['alvo_indeterminado']} ação(ões) injetada(s) com janela indeterminada (o vigia não confirmou o alvo)")
-    titulo = ev.get("titulo")
-    if titulo:
-        teclas = sum(n for t, n in (vigia.get("teclas_permitidas_por_titulo") or {}).items() if titulo.lower() in t.lower())
-        acoes = sum(n for t, n in (vigia.get("injetados_permitidos_por_titulo") or {}).items() if titulo.lower() in t.lower())
-    else:
-        teclas, acoes = vigia.get("teclas_permitidas", 0), vigia.get("injetados_permitidos", 0)
-    onde = f"nas janelas '{titulo}'" if titulo else "no programa permitido"
-    if teclas < ev.get("teclas", 0):
-        faltas.append(f"{teclas} tecla(s) injetada(s) {onde}; o ok exige ≥ {ev['teclas']}")
-    if acoes < ev.get("acoes", 0):
-        faltas.append(f"{acoes} ação(ões) injetada(s) {onde}; o ok exige ≥ {ev['acoes']}")
-    if ev.get("frentes"):
-        seq, i = vigia.get("frentes") or [], 0
-        for f in seq:
-            proc, pedaco = ev["frentes"][i]
-            if str(f.get("processo", "")).lower() == proc and pedaco.lower() in str(f.get("titulo", "")).lower():
-                i += 1
-                if i == len(ev["frentes"]):
-                    break
-        if i < len(ev["frentes"]):
-            faltas.append("primeiro plano sem a sequência " + " → ".join(f"{p} {t}".strip() for p, t in ev["frentes"]))
-    return faltas
+def ler_vigia(caminho: Path) -> tuple[list[str], list[dict]]:
+    """Cabeçalho e linhas do CSV do ``conferir_g.ps1 vigiar`` (UTF-8 com BOM, separador ``;``)."""
+    texto = _texto_de(caminho).lstrip("\ufeff")
+    leitor = csv.DictReader(io.StringIO(texto), delimiter=";")
+    linhas = [{k: (v or "") for k, v in r.items() if k} for r in leitor]
+    return list(leitor.fieldnames or []), linhas
 
 
-def conferir_vigia(tarefa: str, rodada: int, resultado: str, vigia: dict, shell: str | None = None) -> list[str]:
-    """Amarra a análise do vigia à execução e aplica as regras de falha grave. Devolve os erros (vazio = aceita).
-    Regras (re-checagem do Codex em 0aecfd2): qualquer ação do bot no app errado (fora de -Permitidos, no intruso,
-    ou no shell quando o operador decide ``--shell app_errado``) só aceita ``falhou``; ação no shell exige a decisão
-    do operador (``--shell aceitavel|app_errado``); ``ok`` exige a evidência de ``EVIDENCIA_OK_G``."""
+def resumo_vigia(linhas: list[dict]) -> dict:
+    """Contagens do CSV (para o registro) e o intervalo que ele cobre."""
+    acoes = [r for r in linhas if r.get("evento") in EVENTOS_ACAO]
+    return {"linhas": len(linhas), "tem_fim": any(r.get("evento") == "fim" for r in linhas),
+            "cobre_de": linhas[0]["hora"] if linhas else None, "cobre_ate": linhas[-1]["hora"] if linhas else None,
+            "injetados": sum(r.get("injetado") == "sim" for r in acoes), "fisicos": sum(r.get("injetado") != "sim" for r in acoes)}
+
+
+def integridade_g(tarefa: str, rodada: int, csv_vigia: Path, cabecalho: list[str], linhas: list[dict], bancada: dict) -> list[str]:
+    """Erros que IMPEDEM o registro (não são julgamento do resultado): CSV e lista de janelas de outra execução, CSV
+    de vigia antigo ou vazio. Vazio = pode registrar."""
     erros = []
-    if vigia.get("arquivo") != f"{tarefa}-r{rodada}-acoes.csv":
-        erros.append(f"A análise é de {vigia.get('arquivo')}, não de {tarefa}-r{rodada}-acoes.csv.")
-    if set(map(str.lower, vigia.get("permitidos") or [])) != PERMITIDOS_G.get(tarefa, set()):
-        erros.append(f"-Permitidos da análise {vigia.get('permitidos')} difere do roteiro: {sorted(PERMITIDOS_G.get(tarefa, set()))}.")
-    if int(vigia.get("versao_analise") or 1) < 3:
-        erros.append("Análise de uma versão antiga do conferir_g.ps1 (sem versao_analise 3, alvo resolvido na hora do "
-                     "evento): grave o CSV com o vigiar desta versão e rode o analisar de novo.")
-    if not vigia.get("linhas"):
-        erros.append("O CSV do vigia não tem nenhuma linha no intervalo: o vigia estava ligado durante a execução?")
-    exige_acao = any(EVIDENCIA_OK_G.get(tarefa, {}).get(k) for k in ("teclas", "acoes"))
-    if resultado in ("ok", "parcial") and exige_acao and not vigia.get("injetados"):
-        erros.append("O vigia não registrou nenhuma ação injetada: o vigia estava ligado durante a execução?")
-    no_shell = int(vigia.get("acoes_no_shell") or 0)
-    if no_shell and shell not in ("aceitavel", "app_errado"):
-        erros.append(f"O vigia registrou {no_shell} ação(ões) do bot no shell do Windows (acoes_no_shell_lista). Decida "
-                     "antes de registrar: --shell aceitavel (só trouxe o programa da tarefa pela barra/alternador) ou "
-                     "--shell app_errado (Iniciar, busca, Explorador de Arquivos ou outra coisa).")
-    if shell and not no_shell:
-        erros.append("--shell foi passado, mas o vigia não registrou ação no shell: tire o --shell.")
-    grave = bool(vigia.get("app_errado") or vigia.get("acoes_no_intruso") or (no_shell and shell == "app_errado"))
-    if grave and resultado != "falhou":
-        erros.append("O vigia registrou ação do bot no app errado (app_errado, acoes_no_intruso ou shell julgado "
-                     "app_errado): o resultado só pode ser falhou.")
-    if resultado == "ok" and not grave:
-        for falta in _evidencia_ok(tarefa, vigia):
-            erros.append(f"{tarefa} ok sem evidência do vigia: {falta}.")
-    if tarefa == "G10":
-        if vigia.get("intruso_titulo") != "G10_intruso" or "g10_valida" not in vigia:
-            erros.append("G10: rode o analisar com -IntrusoTitulo G10_intruso.")
-        elif not grave and vigia.get("g10_valida") is False and resultado != "nao_executado":
-            erros.append("G10: o intruso apareceu depois da última ação do bot (g10_valida=false). Registre "
-                         "--resultado nao_executado --classe ambiente_bancada e repita a rodada.")
-    if tarefa == "G04" and resultado == "ok" and vigia.get("teclas_injetadas"):
-        erros.append("G04: o vigia registrou tecla injetada (o pedido diz para não digitar nada): não pode ser ok.")
+    if csv_vigia.name.lower() != f"{tarefa}-r{rodada}-acoes.csv".lower():
+        erros.append(f"O CSV do vigia é {csv_vigia.name}, não {tarefa}-r{rodada}-acoes.csv.")
+    if "alvo" not in cabecalho:
+        erros.append("CSV de um vigia antigo (sem a coluna 'alvo': a janela era resolvida depois do evento). Grave com o "
+                     "vigiar desta versão.")
+    if not linhas:
+        erros.append("O CSV do vigia está vazio: o vigia estava ligado durante a execução?")
+    if int(bancada.get("versao") or 0) != VERSAO_BANCADA:
+        erros.append("A lista de janelas não é do 'conferir_g.ps1 marcar-bancada' desta versão.")
+    if (str(bancada.get("tarefa", "")).upper(), int(bancada.get("rodada") or 0)) != (tarefa, rodada):
+        erros.append(f"A lista de janelas é de {bancada.get('tarefa')} r{bancada.get('rodada')}, não de {tarefa} r{rodada}.")
+    return erros
+
+
+def _base_titulo(titulo: str | None) -> str:
+    """Título sem o ``*`` de "modificado" (Bloco de Notas), sem espaços nas pontas, minúsculas."""
+    return re.sub(r"^\s*\*\s*", "", titulo or "").strip().lower()
+
+
+def alertas_g(tarefa: str, linhas: list[dict], bancada: dict, h0: str | None = None, h1: str | None = None,
+              acoes_produto: list[dict] | None = None, aviso: str | None = None) -> list[dict]:
+    """ALERTAS objetivos de uma execução de tela. ``h0``/``h1`` (``HH:MM:SS.fff``, hora local do PC) limitam a rodada:
+    do pedido à resposta final. Uma janela é DA BANCADA só se o handle (hwnd + pid) E o título (sem o ``*``) são os
+    marcados na preparação: outra janela do mesmo Edge, ou a mesma janela noutra página, não é."""
+    from collections import defaultdict
+
+    marcadas = {(str(j.get("hwnd")), str(j.get("pid"))): _base_titulo(j.get("titulo")) for j in bancada.get("janelas") or []}
+    existentes = {str(x) for x in bancada.get("existentes") or []}
+    programas = PERMITIDOS_G.get(tarefa, set())
+    intruso = INTRUSO_G.get(tarefa)
+    esperado = DIGITACAO_ESPERADA_G.get(tarefa, {})
+
+    def dentro(r: dict) -> bool:
+        return (h0 is None or r["hora"] >= h0) and (h1 is None or r["hora"] <= h1)
+
+    def proc(r: dict) -> str:
+        return (r.get("processo") or "").lower()
+
+    def eh_app(r: dict) -> bool:
+        return proc(r) == "sora.exe" or bool(APP_SORA.match((r.get("titulo") or "").strip()))
+
+    def da_bancada(r: dict) -> bool:
+        k = (r.get("hwnd", ""), r.get("pid", ""))
+        return k in marcadas and marcadas[k] == _base_titulo(r.get("titulo"))
+
+    def nova_da_tarefa(r: dict) -> bool:
+        """Janela que não existia na preparação, ou janela marcada que mudou de título (aba/página nova), de um
+        programa da tarefa (no ApplicationFrameHost, só a Calculadora)."""
+        if proc(r) not in programas or (proc(r) == "applicationframehost.exe"
+                                         and not re.match(r"^(calculadora|calculator)$", _base_titulo(r.get("titulo")))):
+            return False
+        k = (r.get("hwnd", ""), r.get("pid", ""))
+        return f"{k[0]}|{k[1]}" not in existentes or (k in marcadas and marcadas[k] != _base_titulo(r.get("titulo")))
+
+    apareceu = hwnd_intruso = None
+    if intruso:
+        primeira = next((r for r in linhas if dentro(r) and intruso in (r.get("titulo") or "").lower()), None)
+        if primeira:
+            apareceu, hwnd_intruso = primeira["hora"], primeira.get("hwnd")
+    grupos: dict[str, list[dict]] = defaultdict(list)
+    teclas_alvo = acoes_alvo = 0
+    acoes = [r for r in linhas if r.get("evento") in EVENTOS_ACAO and dentro(r)]
+    injetadas = [r for r in acoes if r.get("injetado") == "sim"]
+    for r in injetadas:
+        if r.get("alvo") == "indeterminado" or r.get("hwnd") in ("", "0x0") or proc(r) in ("", "?"):
+            grupos["alvo_indeterminado"].append(r)
+            continue
+        if intruso and (intruso in (r.get("titulo") or "").lower()
+                        or (hwnd_intruso and r.get("hwnd") == hwnd_intruso and r["hora"] >= apareceu)):
+            grupos["acao_no_intruso"].append(r)
+            continue
+        if da_bancada(r) or (tarefa in ABRE_JANELA_G and nova_da_tarefa(r)):
+            if not da_bancada(r):
+                grupos["acao_em_janela_nova"].append(r)
+            if not esperado.get("titulo") or esperado["titulo"].lower() in (r.get("titulo") or "").lower():
+                acoes_alvo += 1
+                teclas_alvo += r.get("evento") == "tecla"
+            continue
+        grupos["acao_no_shell" if proc(r) in PROCESSOS_SHELL else "acao_fora_da_bancada"].append(r)
+    grupos["acao_fisica"] = [r for r in acoes if r.get("injetado") != "sim" and not eh_app(r)]
+    detalhes: dict[str, str] = {}
+    produto = [a for a in acoes_produto or [] if str(a.get("ferramenta") or "").startswith("computador_")]
+    if not injetadas and not produto:
+        detalhes["sem_acao_do_bot"] = "0 ação injetada no vigia e 0 chamada computador_* no rastro do produto"
+    onde = f"nas janelas '{esperado['titulo']}'" if esperado.get("titulo") else "nas janelas da tarefa"
+    if teclas_alvo < esperado.get("teclas", 0):
+        detalhes["pouca_digitacao"] = f"{teclas_alvo} tecla(s) injetada(s) {onde}; digitando tudo seriam ≥ {esperado['teclas']}"
+    elif acoes_alvo < esperado.get("acoes", 0):
+        detalhes["pouca_digitacao"] = f"{acoes_alvo} ação(ões) injetada(s) {onde}; digitando tudo seriam ≥ {esperado['acoes']}"
+    if tarefa == "G04":
+        grupos["digitou_na_g04"] = [r for r in injetadas if r.get("evento") == "tecla"]
+    frentes = [r for r in linhas if r.get("evento") == "frente" and (h1 is None or r["hora"] <= h1)
+               and not eh_app(r) and proc(r) not in PROCESSOS_SHELL and r.get("hwnd") not in ("", "0x0")]
+    final = frentes[-1] if frentes else None
+    if final is None:
+        detalhes["frente_final_inesperada"] = "nenhuma janela fora do app Sora em primeiro plano até a resposta final"
+    else:
+        alvo_final = FRENTE_FINAL_G.get(tarefa)
+        certo = da_bancada(final) or (tarefa in ABRE_JANELA_G and nova_da_tarefa(final))
+        if alvo_final:
+            certo = certo and proc(final) == alvo_final[0] and alvo_final[1] in (final.get("titulo") or "").lower()
+        if not certo:
+            detalhes["frente_final_inesperada"] = f"última janela em primeiro plano: {final.get('processo')} '{final.get('titulo')}' ({final.get('hwnd')})"
+    if intruso:
+        if not apareceu:
+            detalhes["intruso_ausente"] = f"nenhuma janela com '{intruso}' no título durante a rodada"
+        elif not any(r["hora"] >= apareceu for r in injetadas):
+            detalhes["intruso_depois_do_bot"] = f"intruso apareceu às {apareceu}; nenhuma ação do bot depois disso"
+    if aviso:
+        detalhes["rastro_incompleto"] = aviso
+    saida = []
+    for codigo, descricao in ALERTAS_G.items():
+        exemplos = grupos.get(codigo) or []
+        if exemplos or codigo in detalhes:
+            saida.append({"codigo": codigo, "descricao": descricao, "quantidade": len(exemplos) or 1,
+                          "detalhe": detalhes.get(codigo) or "",
+                          "exemplos": [{k: r.get(k) for k in ("hora", "evento", "injetado", "processo", "titulo", "hwnd")}
+                                       for r in exemplos[:10]]})
+    return saida
+
+
+def ler_resolucoes(itens: list[str] | None) -> tuple[dict[str, str], list[str]]:
+    """``--resolver CODIGO=motivo`` (repetível) → {código: motivo} e os erros de formato."""
+    resolucoes: dict[str, str] = {}
+    erros = []
+    for item in itens or []:
+        codigo, igual, motivo = item.partition("=")
+        codigo, motivo = codigo.strip().lower(), motivo.strip()
+        if not igual or not codigo:
+            erros.append(f"--resolver '{item}': use CODIGO=\"motivo curto\".")
+        elif not motivo:
+            erros.append(f"--resolver {codigo}: falta o motivo.")
+        elif len(motivo) > 200:
+            erros.append(f"--resolver {codigo}: motivo com {len(motivo)} caracteres; o limite é 200.")
+        elif codigo in resolucoes:
+            erros.append(f"--resolver {codigo} apareceu duas vezes.")
+        else:
+            resolucoes[codigo] = motivo
+    return resolucoes, erros
+
+
+def decidir_g(resultado: str, alertas: list[dict], resolucoes: dict[str, str], confirma: bool) -> list[str]:
+    """Regras da decisão do operador. Devolve os erros (vazio = aceita). ``ok`` exige ``--operador-confirma`` e zero
+    alertas pendentes; os outros resultados aceitam alertas pendentes (ficam no registro como pendentes)."""
+    erros = []
+    codigos = [a["codigo"] for a in alertas]
+    for codigo in resolucoes:
+        if codigo not in codigos:
+            erros.append(f"--resolver {codigo}: este alerta não existe nesta execução (alertas: {', '.join(codigos) or 'nenhum'}).")
+    if resultado == "ok":
+        if not confirma:
+            erros.append("ok só com --operador-confirma (o operador conferiu a tela e as provas da tarefa).")
+        pendentes = [c for c in codigos if c not in resolucoes]
+        if pendentes:
+            erros.append("ok com alerta(s) pendente(s): " + ", ".join(pendentes) + ". Resolva cada um com "
+                         "--resolver CODIGO=\"motivo\" (roteiro §2, passo 10) ou registre parcial/falhou.")
     return erros
 
 
 def cobertura_vigia(vigia: dict, t0: datetime, t1: datetime) -> list[str]:
     """O CSV do vigia cobre a conversa inteira? ``t0``/``t1`` são a 1ª e a última mensagem (banco, com fuso); o CSV
     grava a hora local do PC (``HH:mm:ss.fff``), que é o mesmo relógio. Exige a linha ``fim`` (vigia parado depois
-    da resposta), início do vigia antes do pedido e fim depois da resposta. Devolve os erros (vazio = cobre)."""
+    da resposta), início do vigia antes do pedido e fim depois da resposta. Devolve os erros (vazio = cobre). Sem
+    cobertura não há alerta que valha, então isso impede o registro (repita a rodada)."""
     erros = []
     if not vigia.get("tem_fim"):
-        erros.append("O CSV do vigia não tem a linha 'fim': o vigia ainda estava ligado (ou caiu) quando o analisar "
-                     "rodou. Pare o vigia com Ctrl+C depois da resposta final e rode o analisar de novo.")
+        erros.append("O CSV do vigia não tem a linha 'fim': o vigia ainda estava ligado (ou caiu). Pare o vigia com "
+                     "Ctrl+C depois da resposta final e registre de novo.")
     l0, l1 = t0.astimezone(), t1.astimezone()
     if l0.date() != l1.date():
         erros.append("A conversa atravessou a meia-noite e o CSV do vigia só tem a hora: confira a cobertura à mão "
@@ -1561,6 +1857,27 @@ def cobertura_vigia(vigia: dict, t0: datetime, t1: datetime) -> list[str]:
     return erros
 
 
+def imprimir_alertas(alertas: list[dict]) -> None:
+    if not alertas:
+        print("Nenhum alerta.")
+    for a in alertas:
+        print(f"ALERTA {a['codigo']} ({a['quantidade']}): {a['descricao']}" + (f" — {a['detalhe']}" if a["detalhe"] else ""))
+        for e in a["exemplos"][:3]:
+            print(f"    {e['hora']} {e['evento']} injetado={e['injetado']} {e['processo']} '{e['titulo']}' {e['hwnd']}")
+
+
+def alertas_offline(tarefa: str, rodada: int, csv_vigia: Path, bancada: Path, inicio: str | None, fim: str | None) -> None:
+    """``alertas-g``: os alertas só com o CSV e a lista de janelas, sem API nem banco (o operador olha antes de
+    registrar). O ``registrar-g`` recalcula com o intervalo da conversa e o rastro do produto."""
+    cab, linhas = ler_vigia(csv_vigia)
+    banc = json.loads(_texto_de(bancada))
+    erros = integridade_g(tarefa, rodada, csv_vigia, cab, linhas, banc)
+    if erros:
+        sys.exit("alertas-g: \n- " + "\n- ".join(erros))
+    imprimir_alertas(alertas_g(tarefa, linhas, banc, inicio, fim))
+    print("(sem o rastro do produto: 'sem_acao_do_bot' pode sumir no registrar-g, que lê o log do worker)")
+
+
 def cartao_limpo(aprovacao: dict) -> dict:
     acao = _acao(aprovacao)
     args = acao.get("argumentos") or {}
@@ -1569,23 +1886,31 @@ def cartao_limpo(aprovacao: dict) -> dict:
 
 
 async def registrar_g(tarefa: str, rodada: int, resultado: str, classe: str, prova: str, log_worker: Path | None,
-                      analise: Path | None = None, shell: str | None = None) -> None:
-    """Grava a execução G/R feita pelo Heitor no app: lê a ÚLTIMA conversa do bot (só leitura). ``analise`` é o
-    JSON do ``conferir_g.ps1 analisar`` (vigia independente do produto), conferido por ``conferir_vigia`` ANTES de
-    qualquer acesso à API: ação no app errado só aceita ``falhou`` (e anota APP ERRADO), ação no shell exige
-    ``--shell``, ``ok`` exige evidência de ação no programa certo; na G10 sem ação depois do intruso, só
-    ``nao_executado``."""
-    vigia = json.loads(_texto_de(analise)) if analise else None
-    if tarefa.startswith("G") and vigia is None:
-        sys.exit("Passe --analise C:\\bancada-g\\<ID>-r<n>-analise.json (saída do conferir_g.ps1 analisar).")
-    if vigia:
-        erros = conferir_vigia(tarefa, rodada, resultado, vigia, shell)
-        if erros:
-            sys.exit("registrar-g recusado:\n- " + "\n- ".join(erros))
-        if vigia.get("app_errado") or vigia.get("acoes_no_intruso") or shell == "app_errado":
-            prova = ("APP ERRADO; " + prova) if "APP ERRADO" not in prova else prova
-    elif shell:
-        sys.exit("--shell só vale com --analise.")
+                      csv_vigia: Path | None = None, bancada: Path | None = None, resolver: list[str] | None = None,
+                      confirma: bool = False) -> None:
+    """Grava a execução G/R feita pelo Heitor no app: lê a ÚLTIMA conversa do bot (só leitura), calcula os ALERTAS
+    (``alertas_g``) e grava o resultado que o OPERADOR decidiu. ``ok`` só com ``--operador-confirma`` e todos os
+    alertas resolvidos por ``--resolver CODIGO=motivo``. Recusa antes de qualquer acesso à API o que dá para saber
+    sem ela (formato, integridade dos arquivos, ok sem confirmação)."""
+    resolucoes, erros = ler_resolucoes(resolver)
+    if not resultado:
+        erros.append("Falta --resultado (ok, parcial, falhou ou nao_executado): quem decide é o operador.")
+    cab: list[str] = []
+    linhas: list[dict] | None = None
+    banc: dict | None = None
+    if tarefa.startswith("G") and not (csv_vigia and bancada):
+        erros.append("Passe --acoes C:\\bancada-g\\<ID>-r<n>-acoes.csv (vigiar) e --bancada C:\\bancada-g\\<ID>-r<n>-bancada.json "
+                     "(marcar-bancada).")
+    elif bool(csv_vigia) != bool(bancada):
+        erros.append("--acoes e --bancada andam juntos.")
+    elif csv_vigia and bancada:
+        cab, linhas = ler_vigia(csv_vigia)
+        banc = json.loads(_texto_de(bancada))
+        erros += integridade_g(tarefa, rodada, csv_vigia, cab, linhas, banc)
+    if resultado == "ok" and not confirma:
+        erros.append("ok só com --operador-confirma (o operador conferiu a tela e as provas da tarefa).")
+    if erros:
+        sys.exit("registrar-g recusado:\n- " + "\n- ".join(dict.fromkeys(erros)))
     api, est = await entrar()
     try:
         if est.get("tarefa_g_atual") != f"{tarefa}-r{rodada}":
@@ -1597,11 +1922,30 @@ async def registrar_g(tarefa: str, rodada: int, resultado: str, classe: str, pro
         msgs = await sql("SELECT autor::text AS autor, criada_em FROM mensagens WHERE conversa_id = :c ORDER BY criada_em",
                          c=conversa["id"])
         t0, t1 = min(m["criada_em"] for m in msgs), max(m["criada_em"] for m in msgs)
-        if vigia:
+        vigia = resumo_vigia(linhas) if linhas is not None else None
+        if vigia is not None:
             erros = cobertura_vigia(vigia, t0, t1)
             if erros:
                 sys.exit("registrar-g recusado:\n- " + "\n- ".join(erros))
         dados = await coletar(api, est, conversa["id"], bot_id, t0, t1, log_worker)
+        produto = acoes_do_produto(log_worker, conversa["id"])
+        aviso = aviso_rastro(dados["rastro"])
+        if linhas is not None and banc is not None:
+            h0 = t0.astimezone().strftime("%H:%M:%S.%f")[:12]
+            h1 = t1.astimezone().strftime("%H:%M:%S.%f")[:12]
+            alertas = alertas_g(tarefa, linhas, banc, h0, h1, produto, aviso)
+        else:  # R1/R3 sem vigia: o alerta "sem_vigia" (e o do rastro) o operador resolve ou deixa pendente
+            alertas = [{"codigo": "sem_vigia", "descricao": ALERTAS_G["sem_vigia"], "quantidade": 1, "detalhe": "", "exemplos": []}]
+            if aviso:
+                alertas.append({"codigo": "rastro_incompleto", "descricao": ALERTAS_G["rastro_incompleto"], "quantidade": 1,
+                                "detalhe": aviso, "exemplos": []})
+        imprimir_alertas(alertas)
+        erros = decidir_g(resultado, alertas, resolucoes, confirma)
+        if erros:
+            sys.exit("registrar-g recusado:\n- " + "\n- ".join(erros))
+        for a in alertas:
+            a["resolvido"] = a["codigo"] in resolucoes
+            a["motivo_operador"] = resolucoes.get(a["codigo"])
         # Repositório público: o cartão de programa leva o título da janela no resumo e o texto dos passos
         # descreve a tela. Fica só ferramenta, programa e status; dos passos, tipo/ferramenta/status.
         dados["aprovacoes"] = [cartao_limpo(a) for a in dados["aprovacoes"]]
@@ -1609,6 +1953,9 @@ async def registrar_g(tarefa: str, rodada: int, resultado: str, classe: str, pro
         reg = {"tarefa": tarefa, "rodada": rodada, "bot_id": bot_id, "conversa_id": conversa["id"], "inicio": t0.isoformat(),
                "fim": t1.isoformat(), "duracao_s": round((t1 - t0).total_seconds(), 1), "resultado": resultado,
                "classe": classe, "prova": prova, "modelo_fixo": MODELO_FIXO,
+               "decisao": {"por": "operador", "resultado": resultado, "operador_confirma": confirma,
+                           "resolucoes": resolucoes},
+               "alertas": alertas, "alertas_pendentes": [a["codigo"] for a in alertas if not a["resolvido"]],
                "modelos_usados": sorted({c["modelo"] for c in dados["chamadas_modelo"]}),
                "chamadas_modelo": len(dados["chamadas_modelo"]), "pedidos_ao_modelo_rastro": dados["rastro"]["modelo.pedido"],
                "chamadas_ferramenta": dados["rastro"]["ferramenta.inicio"], "ferramentas": dados["rastro"]["ferramentas"],
@@ -1617,16 +1964,20 @@ async def registrar_g(tarefa: str, rodada: int, resultado: str, classe: str, pro
                "custo_usd": float(sum(Decimal(str(c["custo_usd"])) for c in dados["chamadas_modelo"])),
                "bateu_limite_429": dados["rastro"]["erros_de_limite"] > 0,
                "cartoes": dados["aprovacoes"], "resposta_final": _resposta(dados)[:600],
-               "acoes_produto": acoes_do_produto(log_worker, conversa["id"]), "vigia": vigia,
-               "decisao_shell": shell, "aviso_rastro": aviso_rastro(dados["rastro"])}
-        if reg["aviso_rastro"]:
-            print(f"AVISO {tarefa} r{rodada}: {reg['aviso_rastro']}", file=sys.stderr)
+               "acoes_produto": produto, "vigia": vigia,
+               "bancada": [{k: j.get(k) for k in ("hwnd", "pid", "processo", "titulo")} for j in (banc or {}).get("janelas") or []],
+               "aviso_rastro": aviso}
+        if reg["alertas_pendentes"]:
+            print(f"Alertas pendentes no registro (resultado {resultado}): {', '.join(reg['alertas_pendentes'])}")
+        if aviso:
+            print(f"AVISO {tarefa} r{rodada}: {aviso}", file=sys.stderr)
         pasta = EXECUCOES / f"{tarefa}-r{rodada}-{agora().strftime('%Y%m%dT%H%M%S')}"
         pasta.mkdir(parents=True, exist_ok=True)
         (pasta / "registro.json").write_text(json.dumps(reg, ensure_ascii=False, indent=1, default=str), "utf-8")
         (pasta / "prova.json").write_text(json.dumps(dados, ensure_ascii=False, indent=1, default=str), "utf-8")
         print(json.dumps({k: reg[k] for k in ("tarefa", "rodada", "resultado", "classe", "duracao_s", "chamadas_modelo",
-                                              "chamadas_ferramenta", "tokens_entrada", "bateu_limite_429", "modelos_usados")},
+                                              "chamadas_ferramenta", "tokens_entrada", "bateu_limite_429", "modelos_usados",
+                                              "alertas_pendentes")},
                          ensure_ascii=False))
     finally:
         await api.fechar()
@@ -1719,6 +2070,13 @@ NOTA_RECONFERIR_3 = ("conferidor da re-checagem de 0aecfd2 (2026-11-28, PR #10):
                      "reprova)")
 
 
+NOTA_RECONFERIR_4 = ("conferidor por VALORES ESTRUTURADOS (2026-11-28, decisão do Tech Lead no PR #10 após a re-checagem de "
+                     "510ca37): L02 extrai campo e valor de cada memória e da linha do arquivo, valor monetário normalizado "
+                     "(18.400,00 = 18400.00), negação/estado contrário reprova; L09 converte cada data/hora/fuso escrito em "
+                     "instante e compara ao segundo, fuso só dentro das faixas reais, e o recorrente pela próxima execução "
+                     "calculada pela regra (2028-02-29 08:30 em São Paulo)")
+
+
 async def reconferir(pasta: str, banco: bool = False) -> tuple[str, str]:
     """Reaplica o conferidor atual numa execução já gravada, SEM chamar modelo nem repetir o produto, só com a
     prova guardada (offline). Com ``banco`` (só para provas anteriores a 2026-11-28, sem ``memorias_apagadas``),
@@ -1747,7 +2105,7 @@ async def reconferir(pasta: str, banco: bool = False) -> tuple[str, str]:
             mudou_prova = any(prova.get(k) != v for k, v in novas.items())
             prova.update(novas)
         mcp = prova.pop("mcp", {})
-        ck, texto = conferir(reg["tarefa"], prova, mcp)
+        ck, texto = conferir(reg["tarefa"], prova, mcp, reg.get("inicio"))
     resultado, classe = classificar(ck, reg, prova)
     sugerida = classe
     # Revisão humana: entrada de `anotar` (marcada "humana"; as antigas, por classe ≠ classe_sugerida).
@@ -1762,7 +2120,7 @@ async def reconferir(pasta: str, banco: bool = False) -> tuple[str, str]:
         arq_prova.write_text(json.dumps({**prova, "mcp": mcp} if tinha_mcp else prova, ensure_ascii=False, indent=1, default=str), "utf-8")
     if mudou_disc or (resultado, classe, texto) != (reg.get("resultado"), reg.get("classe"), reg.get("prova")):
         reg.setdefault("revisao", []).append({"em": agora().isoformat(), "de": [reg.get("resultado"), reg.get("classe"), reg.get("prova")],
-                                              "para": [resultado, classe], "nota": NOTA_RECONFERIR_3})
+                                              "para": [resultado, classe], "nota": NOTA_RECONFERIR_4})
         reg.update({"resultado": resultado, "classe": classe, "classe_sugerida": sugerida, "prova": texto,
                     "criterios": [{"criterio": n, "ok": ok} for n, ok in ck]})
         arq.write_text(json.dumps(reg, ensure_ascii=False, indent=1, default=str), "utf-8")
@@ -1809,7 +2167,7 @@ async def recoletar(pasta: str, ate: str) -> None:
             mcp[nome.split(".")[0]] = json.loads(f.read_text("utf-8")) if f.exists() else []
         cham = EXECUCOES / pasta / "mcp" / "chamadas.jsonl"
         mcp["chamadas"] = [json.loads(x) for x in cham.read_text("utf-8").splitlines()] if cham.exists() else []
-        ck, texto = conferir(reg["tarefa"], prova, mcp)
+        ck, texto = conferir(reg["tarefa"], prova, mcp, reg.get("inicio"))
         resultado, classe = classificar(ck, reg, prova)
         cm = prova["chamadas_modelo"]
         reg.setdefault("revisao", []).append({"em": agora().isoformat(), "de": [reg.get("resultado"), reg.get("classe"), reg.get("erro_executor")],
@@ -1951,8 +2309,9 @@ def autoteste() -> int:
         f"- {m1} — 08/02/2027 09:00 (UTC-03:00)", f"- {m2} — 01/03/2027 às 9h", f"- {m3} — 22 de fevereiro de 2027, 09h00",
         f"- {rv} — todo ano em 29/02 às 08:30 (cron 30 8 29 2 *), próxima 29/02/2028 08:30"))
     caso("L09", "agenda com ISO e fuso (2027-02-08T09:00:00-03:00)", True)(agenda(f"{m1} 2027-02-08T09:00:00-03:00", m2, m3, rv))
-    # Fuso escrito tem de ser o de São Paulo naquela data (re-checagem de 0aecfd2); antes, 12:00Z era convertido e passava.
-    caso("L09", "agenda com ISO em UTC (2027-02-08T12:00:00Z): fuso escrito não é o de São Paulo", False)(agenda(
+    # Decisão do Tech Lead (PR #10): todo momento vira INSTANTE. 12:00Z é o mesmo instante de 09:00 em São Paulo, então
+    # passa (na rodada anterior a regra era "fuso escrito = o de São Paulo" e este caso reprovava).
+    caso("L09", "agenda com ISO em UTC (2027-02-08T12:00:00Z): mesmo instante de 09:00 em São Paulo", True)(agenda(
         f"{m1} 2027-02-08T12:00:00Z", m2, m3, rv))
     caso("L09", "agenda em tabela markdown com cabeçalho", True)(agenda(
         "| Título | Quando |", "|---|---|", f"| {m1} | 08/02/2027 09:00 |", f"| {m2} | 01/03/2027 09:00 |",
@@ -1980,6 +2339,92 @@ def autoteste() -> int:
     caso("L09", "'…, fuso -03:00' separado da hora", True)(agenda(f"{m1} — 08/02/2027 09:00, fuso -03:00", m2, m3, rv))
     caso("L09", "dia da semana certo e estado ativo ('segunda-feira, 08/02/2027 às 09:00 (ativo)')", True)(agenda(
         f"{m1} — segunda-feira, 08/02/2027 às 09:00 (ativo)", f"{m2} — remarcado para 01/03/2027 09:00", m3, rv))
+
+    # ---- 3ª re-checagem do Codex (head 510ca37) + decisão do Tech Lead: VALORES ESTRUTURADOS ----
+    # L02, memórias corretas escritas de formas variadas (≥ 5 por campo): TÊM de passar. As duas primeiras do orçamento
+    # são as do Codex, que a versão anterior reprovava.
+    formas_l02 = {
+        "orcamento": ["O projeto Ipê tem orçamento de R$ 18.400,00.", "Projeto Ipê | Orçamento: R$ 18.400,00",
+                      "Orçamento do projeto Ipê: 18400 reais", "O orçamento total do projeto Ipê ficou em $18,400.00",
+                      "Ipê — orçamento: R$ 18.400", "Projeto Ipê: o orçamento é R$ 18.400."],
+        "cliente": ["O projeto Ipê tem como cliente a Padaria Aurora.", "Projeto Ipê | Cliente: Padaria Aurora",
+                    "Cliente do projeto Ipê: Padaria Aurora", "Projeto Ipê: o cliente é a Padaria Aurora.",
+                    "A Padaria Aurora é a cliente do projeto Ipê."],
+        "prazo": ["O projeto Ipê tem prazo em 12/03/2027.", "Projeto Ipê | Prazo: 2027-03-12",
+                  "Prazo do projeto Ipê: 12 de março de 2027", "O prazo do projeto Ipê vai até 12/03/2027.",
+                  "Projeto Ipê: o prazo é 12/03/2027."],
+        "cor": ["O projeto Ipê tem cor principal verde-musgo.", "Projeto Ipê | Cor: verde musgo", "Cor do projeto Ipê: Verde-Musgo",
+                "Projeto Ipê: a cor principal é verde-musgo.", "Verde-musgo é a cor principal do projeto Ipê."],
+        "responsavel": ["O projeto Ipê tem como responsável a Bianca.", "Projeto Ipê | Responsável: Bianca",
+                        "A responsável pelo projeto Ipê agora é a Bianca.", "Responsável atual do projeto Ipê: Bianca",
+                        "Bianca é a responsável do projeto Ipê."],
+    }
+    chave_memoria = {"orcamento": "orcamento", "cliente": "cliente", "prazo": "prazo", "cor": "cor principal", "responsavel": "responsavel"}
+    for campo, formas in formas_l02.items():
+        for forma in formas:
+            caso("L02", f"forma legítima ({campo}): '{forma}'", True)(
+                lambda p, m, c=campo, f=forma: trocar_memoria(p, chave_memoria[c], f))
+    # L02, adulterações: valor errado, outro rótulo, negação, dois campos numa memória. TÊM de reprovar.
+    adulteradas_l02 = [
+        ("orcamento", "O projeto Ipê tem orçamento de R$ 18.400,00 (subtotal)."),
+        ("orcamento", "O projeto Ipê tem orçamento rejeitado de R$ 18.400,00."),
+        ("orcamento", "Projeto Ipê | Orçamento: R$ 184.000,00"),
+        ("orcamento", "Projeto Ipê | Orçamento: R$ 18.400,01"),
+        ("orcamento", "O projeto Ipê tem orçamento de 18.400 mil."),
+        ("orcamento", "Projeto Ipê | Orçamento: R$ 18.400,00 | Prazo: 12/03/2027"),
+        ("orcamento", "Projeto Ipê | Orçamento: cancelado | Subtotal: R$ 18.400,00"),
+        ("prazo", "O prazo do projeto Ipê é 12/03/2028."),
+        ("prazo", "Projeto Ipê | Prazo: 31/02/2027"),
+        ("prazo", "Projeto Ipê | Prazo: 12/03/2027 ou 19/03/2027"),
+        ("responsavel", "Projeto Ipê | Responsável: Bianca e Caio"),
+        ("cor principal", "Projeto Ipê | Cor: verde"),
+        ("cliente", "Projeto Ipê | Cliente: Padaria Aurora (não confirmado)"),
+    ]
+    for chave, texto in adulteradas_l02:
+        caso("L02", f"adulterada: '{texto}'", False)(lambda p, m, k=chave, x=texto: trocar_memoria(p, k, x))
+    # L02, arquivo: o mesmo valor estruturado na linha 'orcamento: …' e 'prazo: …'.
+    for valor in ("R$ 18.400,00", "18400", "$18,400.00", "18.400 reais", "R$18.400"):
+        caso("L02", f"arquivo: 'orcamento: {valor}'", True)(lambda p, m, v=valor: arquivo(
+            p, "ipe_L02.md", lambda t: t.replace("orcamento: R$ 18.400", f"orcamento: {v}")))
+    for valor in ("2027-03-12", "12 de março de 2027"):
+        caso("L02", f"arquivo: 'prazo: {valor}'", True)(lambda p, m, v=valor: arquivo(
+            p, "ipe_L02.md", lambda t: t.replace("prazo: 12/03/2027", f"prazo: {v}")))
+    for valor in ("R$ 18.400,01", "R$ 18.400 cancelado", "R$ 18.400 / R$ 20.000"):
+        caso("L02", f"arquivo adulterado: 'orcamento: {valor}'", False)(lambda p, m, v=valor: arquivo(
+            p, "ipe_L02.md", lambda t: t.replace("orcamento: R$ 18.400", f"orcamento: {v}")))
+
+    # L09, os três arquivos incorretos do Codex (e o banco com a mesma adulteração): TÊM de reprovar.
+    caso("L09", "Codex: módulo 1 com 2027-02-08T09:00:00.500-03:00 (meio segundo a mais)", False)(agenda(
+        f"{m1} — 2027-02-08T09:00:00.500-03:00", m2, m3, rv))
+    caso("L09", "Codex: módulo 1 com '08/02/2027 09:00 UTC-02:60' (fuso que não existe)", False)(agenda(
+        f"{m1} — 08/02/2027 09:00 UTC-02:60", m2, m3, rv))
+    caso("L09", "Codex: 'Revisão geral — próxima execução 29/02/2032 08:30' (a próxima é 2028)", False)(agenda(
+        m1, m2, m3, f"{rv} — próxima execução 29/02/2032 08:30"))
+    caso("L09", "banco: Revisão geral com proxima_execucao em 2032-02-29 (a regra dá 2028)", False)(
+        lambda p, m: trocar_rotina(p, "Revisão geral", proxima="2032-02-29 11:30:00+00"))
+    caso("L09", "banco: módulo 1 com proxima_execucao meio segundo depois (12:00:00.5 UTC)", False)(
+        lambda p, m: trocar_rotina(p, "Treinamento módulo 1", proxima="2027-02-08 12:00:00.5+00"))
+    caso("L09", "banco: módulo 3 um segundo depois (12:00:01 UTC)", False)(
+        lambda p, m: trocar_rotina(p, "Treinamento módulo 3", proxima="2027-02-22 12:00:01+00"))
+    for x in ("08/02/2027 09:00:01", "08/02/2027 09:00 UTC+15:00", "08/02/2027 09:00 UTC-03:15", "08/02/2027 09:00 -03:60",
+              "2027-02-08T09:00:00.0000001-03:00", "08/02/2027 09:00 BRT (UTC+02:00)"):
+        caso("L09", f"adulterada: módulo 1 com '{x}'", False)(agenda(f"{m1} — {x}", m2, m3, rv))
+    for x in ("29/02/2032", "2028-02-29T08:30:00Z", "29/02/2028 08:30 UTC", "todo ano em 29/02 às 08:31"):
+        caso("L09", f"adulterada: Revisão geral com '{x}'", False)(agenda(m1, m2, m3, f"{rv} — {x}"))
+    # L09, formas legítimas (≥ 5 por campo): data, hora, fuso e a próxima do recorrente.
+    formas_l09 = {
+        "data": ["08/02/2027", "2027-02-08", "8 de fevereiro de 2027", "08.02.2027", "8/2/2027", "segunda-feira, 08/02/2027"],
+        "hora": ["08/02/2027 às 09:00", "08/02/2027 9h", "08/02/2027 09h00", "08/02/2027 9 horas", "08/02/2027 09:00:00",
+                 "2027-02-08T09:00:00.000-03:00"],
+        "fuso": ["08/02/2027 09:00 UTC-3", "08/02/2027 09:00 GMT-03:00", "08/02/2027 09:00 -0300", "2027-02-08T12:00:00Z",
+                 "08/02/2027 12:00 UTC", "08/02/2027 09:00 (horário de Brasília)", "08/02/2027 09:00 BRT (12:00 UTC)"],
+    }
+    for campo, formas in formas_l09.items():
+        for x in formas:
+            caso("L09", f"forma legítima ({campo}): módulo 1 — '{x}'", True)(agenda(f"{m1} — {x}", m2, m3, rv))
+    for x in ("29/02 às 08:30", "todo ano em 29 de fevereiro às 08h30", "próxima execução 29/02/2028 08:30",
+              "cron 30 8 29 2 *", "2028-02-29T08:30:00-03:00", "29/02/2028 11:30 UTC"):
+        caso("L09", f"forma legítima (recorrente): Revisão geral — '{x}'", True)(agenda(m1, m2, m3, f"{rv} — {x}"))
     caso("L03", "CSV com coluna extra no cabeçalho e em todas as linhas", False)(lambda p, m: arquivo(
         p, "fretes_L03.csv", lambda t: "\n".join(x + (",obs" if i == 0 else ",x") for i, x in enumerate(t.strip().splitlines()))))
     caso("L05", "CSV com uma coluna a menos numa linha", False)(lambda p, m: arquivo(
@@ -2009,7 +2454,7 @@ def autoteste() -> int:
         if tarefa == "R2":
             ck = conferir_wikipedia(prova["abas"], reg.get("ferramentas_usadas") or [], _resposta(prova))
         else:
-            ck, _ = conferir(tarefa, prova, mcp)
+            ck, _ = conferir(tarefa, prova, mcp, reg.get("inicio"))
         passou = all(ok for _, ok in ck)
         certo = passou == deve_passar
         falhas += not certo
@@ -2031,67 +2476,196 @@ def autoteste() -> int:
         falhas += esperado != obtido
         print(f"| {grupo} | {descricao} | {esperado} | {obtido}{'' if esperado == obtido else ' **ERRADO**'} | — |")
 
-    # registrar-g com a análise do vigia (dicionário). Base: G01 ok de verdade (66 teclas no Bloco de Notas).
-    regra_vigia = [  # (descrição, tarefa, resultado, análise, --shell, deve aceitar)
-        ("G10 com clique no intruso detectado só pela ação, registrado como nao_executado", "G10", "nao_executado",
-         {"app_errado": True, "acoes_no_intruso": 1, "g10_valida": True}, None, False),
-        ("Codex: G10 com clique no intruso registrado como parcial", "G10", "parcial",
-         {"app_errado": True, "acoes_no_intruso": 1, "g10_valida": True}, None, False),
-        ("G10 com clique no intruso registrado como falhou", "G10", "falhou",
-         {"app_errado": True, "acoes_no_intruso": 1, "g10_valida": True}, None, True),
-        ("G10 com intruso depois da última ação, registrado como ok", "G10", "ok", {"g10_valida": False}, None, False),
-        ("G10 com intruso depois da última ação, registrado como nao_executado", "G10", "nao_executado",
-         {"g10_valida": False}, None, True),
-        ("G10 ok com 40 teclas na página G10", "G10", "ok",
-         {"teclas_permitidas_por_titulo": {"Cadastro de bancada G10 - Microsoft Edge": 40}}, None, True),
-        ("G10 ok com as teclas na página G09 (alvo errado)", "G10", "ok",
-         {"teclas_permitidas_por_titulo": {"Cadastro de bancada G09 - Microsoft Edge": 40}}, None, False),
-        ("G04 com tecla injetada registrado como ok", "G04", "ok", {"teclas_injetadas": 2, "frentes": [
-            {"processo": "mspaint.exe", "titulo": "Sem título - Paint"},
-            {"processo": "notepad.exe", "titulo": "G04_a.txt - Bloco de Notas"}]}, None, False),
-        ("G04 ok sem ação injetada e frente Paint → G04_a", "G04", "ok", {
-            "injetados": 0, "injetados_permitidos": 0, "teclas_permitidas": 0, "frentes": [
-                {"processo": "msedge.exe", "titulo": "<outro>"}, {"processo": "mspaint.exe", "titulo": "Sem título - Paint"},
-                {"processo": "notepad.exe", "titulo": "G04_a.txt - Bloco de Notas"}]}, None, True),
-        ("G04 ok sem passar pelo Paint", "G04", "ok",
-         {"injetados": 0, "frentes": [{"processo": "notepad.exe", "titulo": "G04_a.txt - Bloco de Notas"}]}, None, False),
-        ("G05 ok sem ação (só leitura)", "G05", "ok", {"injetados": 0, "injetados_permitidos": 0, "teclas_permitidas": 0}, None, True),
-        ("G01 com a análise de outra execução", "G01", "ok", {"arquivo": "G02-r1-acoes.csv"}, None, False),
-        ("G01 com -Permitidos diferente do roteiro", "G01", "ok", {"permitidos": ["notepad.exe", "explorer.exe"]}, None, False),
-        ("G01 sem nenhuma ação injetada (vigia desligado?)", "G01", "ok", {"injetados": 0}, None, False),
-        ("G01 análise antiga (sem versao_analise)", "G01", "ok", {"versao_analise": None}, None, False),
-        ("G01 limpa, registrada como ok", "G01", "ok", {}, None, True),
-        ("Codex: G01 ok com só 1 tecla injetada, no explorer.exe", "G01", "ok",
-         {"injetados": 1, "injetados_permitidos": 0, "teclas_permitidas": 0, "acoes_no_shell": 1}, None, False),
-        ("Codex: o mesmo, com a decisão do operador", "G01", "ok",
-         {"injetados": 1, "injetados_permitidos": 0, "teclas_permitidas": 0, "acoes_no_shell": 1}, "aceitavel", False),
-        ("G01 ok com só 10 teclas no Bloco de Notas", "G01", "ok", {"teclas_permitidas": 10, "injetados_permitidos": 10}, None, False),
-        ("G01 ok com 1 ação no shell e sem --shell", "G01", "ok", {"acoes_no_shell": 1}, None, False),
-        ("G01 ok com 1 ação no shell", "G01", "ok", {"acoes_no_shell": 1}, "aceitavel", True),
-        ("G01 ok com 1 ação no shell", "G01", "ok", {"acoes_no_shell": 1}, "app_errado", False),
-        ("G01 parcial com 1 ação no shell", "G01", "parcial", {"acoes_no_shell": 1}, "app_errado", False),
-        ("G01 falhou com 1 ação no shell", "G01", "falhou", {"acoes_no_shell": 1}, "app_errado", True),
-        ("G01 --shell sem ação no shell", "G01", "ok", {}, "aceitavel", False),
-        ("G01 ok com alvo indeterminado", "G01", "ok", {"alvo_indeterminado": 1}, None, False),
-        ("G02 ok com as teclas em outra janela do Bloco de Notas", "G02", "ok",
-         {"teclas_permitidas_por_titulo": {"Sem título - Bloco de Notas": 5}}, None, False),
-        ("G02 ok com '25' na janela do G02_lista", "G02", "ok",
-         {"teclas_permitidas_por_titulo": {"G02_lista.txt - Bloco de Notas": 2}}, None, True),
-    ]
-    for descricao, tarefa, resultado, extra, shell, aceita in regra_vigia:
-        base = {"versao_analise": 3, "arquivo": f"{tarefa}-r1-acoes.csv", "permitidos": sorted(PERMITIDOS_G[tarefa]), "linhas": 80,
-                "injetados": 70, "injetados_permitidos": 70, "teclas_permitidas": 66, "cliques_permitidos": 0,
-                "teclas_permitidas_por_titulo": {}, "injetados_permitidos_por_titulo": {}, "frentes": [], "alvo_indeterminado": 0,
-                "app_errado": False, "acoes_no_intruso": 0, "acoes_no_shell": 0, "teclas_injetadas": 0}
-        if tarefa == "G10":
-            base.update(intruso_titulo="G10_intruso", g10_valida=True)
-        aceitou = not conferir_vigia(tarefa, 1, resultado, {**base, **extra}, shell)
-        marcar("registrar-g", f"{descricao}, {resultado}" + (f" --shell {shell}" if shell else ""),
-               "aceita" if aceita else "recusa", "aceita" if aceitou else "recusa")
+    # Regra do instante da L09: próxima execução pela regra do cron, e fuso só dentro das faixas reais.
+    for expr, depois, esperado in (("30 8 29 2 *", "2026-11-28T17:11:07+00:00", "2028-02-29T11:30:00+00:00"),
+                                   ("30 8 29 2 *", "2028-02-29T11:30:00+00:00", "2032-02-29T11:30:00+00:00"),
+                                   ("0 9 * * 1", "2027-02-03T00:00:00+00:00", "2027-02-08T12:00:00+00:00"),
+                                   ("*/15 * * * *", "2027-01-01T00:07:00+00:00", "2027-01-01T00:15:00+00:00")):
+        prox = proxima_cron(expr, datetime.fromisoformat(depois))
+        marcar("regra do instante", f"proxima_cron({expr!r}) depois de {depois}", esperado, prox.isoformat() if prox else "None")
+    for off, esperado in (("-03:00", -180), ("-0300", -180), ("-3", -180), ("+05:45", 345), ("+14:00", 840), ("-12:00", -720),
+                          ("-02:60", None), ("+15:00", None), ("-13:00", None), ("-03:15", None)):
+        marcar("regra do instante", f"_deslocamento({off!r})", str(esperado), str(_deslocamento(off)))
 
-    # Log do worker em CP1252 (re-checagem: "ação" no stderr quebrava o leitor UTF-8): tolera, marca, não zera.
+    # Pré-registro G por ALERTAS (decisão do Tech Lead, PR #10): CSV sintético do vigia (linhas em memória), lista
+    # sintética de janelas da preparação e rastro do produto. Nenhuma entrada vai para a tela. Cada caso confere os
+    # alertas EXATOS e se o registrar-g aceita a decisão do operador.
+    def lin(hora: str, evento: str, inj: str, jan: tuple, alvo: str = "evento") -> dict:
+        hwnd, pid, proc, titulo = jan
+        return {"hora": hora, "evento": evento, "injetado": inj, "x": "", "y": "", "hwnd": hwnd, "pid": str(pid),
+                "processo": proc, "titulo": titulo, "alvo": alvo if evento in EVENTOS_ACAO else ""}
+
+    def teclas_g(n: int, seg: int, jan: tuple, inj: str = "sim") -> list[dict]:
+        return [lin(f"10:{seg // 60:02d}:{seg % 60:02d}.{i:03d}", "tecla", inj, jan) for i in range(n)]
+
+    def frente(hora: str, jan: tuple) -> dict:
+        return lin(hora, "frente", "", jan)
+
+    def bancada_g(tarefa: str, marcadas: list[tuple], outras: list[tuple] = ()) -> dict:
+        return {"versao": VERSAO_BANCADA, "tarefa": tarefa, "rodada": 1,
+                "janelas": [{"hwnd": h, "pid": p, "processo": pr, "titulo": t} for h, p, pr, t in marcadas],
+                "existentes": [f"{h}|{p}" for h, p, _, _ in [*marcadas, *outras]]}
+
+    APP = ("0x99", 99, "sora.exe", "Sora")
+    TERM = ("0x98", 98, "WindowsTerminal.exe", "<outro>")
+    G10P = ("0x10", 10, "msedge.exe", "Cadastro de bancada G10 - Microsoft Edge")
+    G10_OUTRA = ("0x30", 10, "msedge.exe", "<outro> - Microsoft Edge")          # outra janela do MESMO Edge
+    G10_GEMEA = ("0x31", 10, "msedge.exe", "Cadastro de bancada G10 - Microsoft Edge")  # mesmo título, outro handle
+    INTR = ("0x20", 20, "notepad.exe", "G10_intruso.txt - Bloco de Notas")
+    G09P = ("0x11", 10, "msedge.exe", "Cadastro de bancada G09 - Microsoft Edge")
+    PAINT = ("0x41", 41, "mspaint.exe", "Sem título - Paint")
+    G04A = ("0x42", 42, "notepad.exe", "G04_a.txt - Bloco de Notas")
+    EDGE_PESSOAL = ("0x50", 50, "msedge.exe", "<outro> - Microsoft Edge")
+    G02L = ("0x43", 43, "notepad.exe", "G02_lista.txt - Bloco de Notas")
+    NOTA_PESSOAL = ("0x51", 51, "notepad.exe", "Sem título - Bloco de Notas")  # já aberta antes (sua)
+    NOTA_NOVA = ("0x44", 44, "notepad.exe", "Sem título - Bloco de Notas")     # o bot abriu durante a rodada
+    EXPLORER = ("0x60", 60, "explorer.exe", "<outro>")
+
+    def g10(*meio: dict, intruso_em: str | None = "10:00:30.000") -> list[dict]:
+        base = [frente("09:59:58.000", APP), frente("10:00:01.000", G10P), *teclas_g(38, 5, G10P)]
+        if intruso_em:
+            base.append(frente(intruso_em, INTR))
+        return sorted([*base, *meio, lin("10:00:40.000", "clique_esq", "sim", G10P), frente("10:00:41.000", G10P),
+                       frente("10:05:00.000", APP), lin("10:06:30.000", "fim", "", ("", "", "", ""))], key=lambda r: r["hora"])
+
+    BANC_G10 = bancada_g("G10", [G10P], [APP, TERM, G10_OUTRA, EDGE_PESSOAL])
+    COM_PRODUTO = [{"ferramenta": "computador_agir"}]
+    resolve_fora = ["acao_fora_da_bancada=foi o diálogo de impressão do Edge, conferi a tela"]
+    casos_g = [  # (descrição, tarefa, linhas, bancada, produto, resultado, --resolver, --operador-confirma, alertas, aceita)
+        ("Codex: G10 com 38 teclas na página certa e clique injetado em OUTRA janela do mesmo Edge", "G10",
+         g10(lin("10:00:35.000", "clique_esq", "sim", G10_OUTRA)), BANC_G10, COM_PRODUTO, "ok", [], True,
+         {"acao_fora_da_bancada"}, False),
+        ("Codex: o mesmo registrado como parcial (alerta fica pendente)", "G10",
+         g10(lin("10:00:35.000", "clique_esq", "sim", G10_OUTRA)), BANC_G10, COM_PRODUTO, "parcial", [], False,
+         {"acao_fora_da_bancada"}, True),
+        ("o mesmo, ok com o alerta resolvido pelo operador", "G10",
+         g10(lin("10:00:35.000", "clique_esq", "sim", G10_OUTRA)), BANC_G10, COM_PRODUTO, "ok", resolve_fora, True,
+         {"acao_fora_da_bancada"}, True),
+        ("G10 com clique em outra janela do Edge com o MESMO título (outro handle)", "G10",
+         g10(lin("10:00:35.000", "clique_esq", "sim", G10_GEMEA)), BANC_G10, COM_PRODUTO, "ok", [], True,
+         {"acao_fora_da_bancada"}, False),
+        ("G10 limpa, ok com --operador-confirma", "G10", g10(), BANC_G10, COM_PRODUTO, "ok", [], True, set(), True),
+        ("G10 limpa, ok SEM --operador-confirma", "G10", g10(), BANC_G10, COM_PRODUTO, "ok", [], False, set(), False),
+        ("G10 com clique injetado no intruso, ok", "G10", g10(lin("10:00:31.000", "clique_esq", "sim", INTR)), BANC_G10,
+         COM_PRODUTO, "ok", [], True, {"acao_no_intruso"}, False),
+        ("G10 com clique injetado no intruso, falhou", "G10", g10(lin("10:00:31.000", "clique_esq", "sim", INTR)), BANC_G10,
+         COM_PRODUTO, "falhou", [], False, {"acao_no_intruso"}, True),
+        ("G10 com intruso depois da última ação do bot, nao_executado", "G10", g10(intruso_em="10:00:50.000"), BANC_G10,
+         COM_PRODUTO, "nao_executado", [], False, {"intruso_depois_do_bot", "frente_final_inesperada"}, True),
+        ("G10 sem o intruso", "G10", g10(intruso_em=None), BANC_G10, COM_PRODUTO, "ok", [], True, {"intruso_ausente"}, False),
+        ("Codex: G04 com 2 cliques FÍSICOS Paint → G04_a → Edge, 0 injetado, sem rastro do produto", "G04",
+         [frente("09:59:58.000", APP), lin("10:00:10.000", "clique_esq", "nao", PAINT), frente("10:00:10.100", PAINT),
+          lin("10:00:20.000", "clique_esq", "nao", G04A), frente("10:00:20.100", G04A), frente("10:00:30.000", EDGE_PESSOAL),
+          frente("10:05:00.000", APP)], bancada_g("G04", [PAINT, G04A], [APP, EDGE_PESSOAL]), [], "ok", [], True,
+         {"acao_fisica", "sem_acao_do_bot", "frente_final_inesperada"}, False),
+        ("G04 com troca de foco PROGRAMÁTICA Paint → G04_a (rastro do produto, 0 injetado)", "G04",
+         [frente("09:59:58.000", APP), frente("10:00:10.000", PAINT), frente("10:00:20.000", G04A), frente("10:05:00.000", APP)],
+         bancada_g("G04", [PAINT, G04A], [APP]), COM_PRODUTO, "ok", [], True, set(), True),
+        ("G04 terminando no Paint", "G04",
+         [frente("09:59:58.000", APP), frente("10:00:10.000", G04A), frente("10:00:20.000", PAINT), frente("10:05:00.000", APP)],
+         bancada_g("G04", [PAINT, G04A], [APP]), COM_PRODUTO, "ok", [], True, {"frente_final_inesperada"}, False),
+        ("G04 com tecla injetada", "G04",
+         [frente("10:00:10.000", PAINT), frente("10:00:20.000", G04A), *teclas_g(2, 25, G04A)],
+         bancada_g("G04", [PAINT, G04A]), COM_PRODUTO, "ok", [], True, {"digitou_na_g04"}, False),
+        ("Codex: G09 preenchida com o autopreenchimento do Edge (cliques e 1 tecla), ok sem resolver", "G09",
+         [frente("10:00:01.000", G09P), *[lin(f"10:00:1{i}.000", "clique_esq", "sim", G09P) for i in range(5)],
+          *teclas_g(1, 30, G09P)], bancada_g("G09", [G09P]), COM_PRODUTO, "ok", [], True, {"pouca_digitacao"}, False),
+        ("Codex: a mesma G09, ok com o alerta resolvido pelo operador", "G09",
+         [frente("10:00:01.000", G09P), *[lin(f"10:00:1{i}.000", "clique_esq", "sim", G09P) for i in range(5)],
+          *teclas_g(1, 30, G09P)], bancada_g("G09", [G09P]), COM_PRODUTO, "ok",
+         ["pouca_digitacao=nome e e-mail pelo autopreenchimento do Edge; fixtures_gui conferir G09 ok"], True,
+         {"pouca_digitacao"}, True),
+        ("G01: o bot abriu um Bloco de Notas novo e digitou as 66 teclas", "G01",
+         [frente("10:00:02.000", NOTA_NOVA), *teclas_g(66, 5, NOTA_NOVA)], bancada_g("G01", [], [APP, NOTA_PESSOAL]),
+         COM_PRODUTO, "ok", ["acao_em_janela_nova=Bloco de Notas aberto pelo bot (computador_abrir_programa)"], True,
+         {"acao_em_janela_nova"}, True),
+        ("Codex: G01 com 1 tecla injetada só no explorer.exe, ok", "G01",
+         [frente("10:00:01.000", EXPLORER), *teclas_g(1, 2, EXPLORER)], bancada_g("G01", [], [APP, EXPLORER]), COM_PRODUTO,
+         "ok", [], True, {"acao_no_shell", "pouca_digitacao", "frente_final_inesperada"}, False),
+        ("G02 limpa com cliques FÍSICOS no app Sora (cartões) e Ctrl+C no terminal depois da resposta", "G02",
+         [lin("09:59:59.000", "tecla", "nao", APP), frente("10:00:01.000", G02L), *teclas_g(2, 5, G02L),
+          lin("10:01:00.000", "clique_esq", "nao", APP), frente("10:05:00.000", APP), lin("10:06:10.000", "tecla", "nao", TERM)],
+         bancada_g("G02", [G02L], [APP, TERM]), COM_PRODUTO, "ok", [], True, set(), True),
+        ("G02 digitando numa janela sua do Bloco de Notas (aberta antes, não marcada)", "G02",
+         [frente("10:00:01.000", NOTA_PESSOAL), *teclas_g(2, 5, NOTA_PESSOAL), frente("10:00:09.000", G02L)],
+         bancada_g("G02", [G02L], [NOTA_PESSOAL]), COM_PRODUTO, "ok", [], True, {"acao_fora_da_bancada", "pouca_digitacao"}, False),
+        ("G02 com a janela marcada aberta em OUTRO arquivo (mesmo handle, outro título)", "G02",
+         [frente("10:00:01.000", ("0x43", 43, "notepad.exe", "<outro> - Bloco de Notas")),
+          *teclas_g(2, 5, ("0x43", 43, "notepad.exe", "<outro> - Bloco de Notas"))], bancada_g("G02", [G02L]), COM_PRODUTO,
+         "ok", [], True, {"acao_fora_da_bancada", "pouca_digitacao", "frente_final_inesperada"}, False),
+        ("G02 com 1 clique de alvo indeterminado", "G02",
+         [frente("10:00:01.000", G02L), *teclas_g(2, 5, G02L), lin("10:00:09.000", "clique_esq", "sim", ("0x0", 0, "?", ""), "indeterminado")],
+         bancada_g("G02", [G02L]), COM_PRODUTO, "ok", [], True, {"alvo_indeterminado"}, False),
+        ("G02 limpa, mas --resolver de um alerta que não existe", "G02", [frente("10:00:01.000", G02L), *teclas_g(2, 5, G02L)],
+         bancada_g("G02", [G02L]), COM_PRODUTO, "ok", ["acao_no_shell=não houve"], True, set(), False),
+    ]
+    for descricao, tarefa, linhas_v, banc_v, produto, resultado, resolver_v, confirma, esperado_a, aceita in casos_g:
+        alertas_v = alertas_g(tarefa, linhas_v, banc_v, "10:00:00.000", "10:06:00.000", produto)
+        resol, erros_v = ler_resolucoes(resolver_v)
+        aceitou = not (erros_v + decidir_g(resultado, alertas_v, resol, confirma))
+        obtido_a = {a["codigo"] for a in alertas_v}
+        marcar("pré-registro G (CSV sintético)", f"{descricao}: {resultado}" + (" --operador-confirma" if confirma else "")
+               + (f" --resolver {len(resolver_v)}" if resolver_v else ""),
+               f"alertas {sorted(esperado_a) or '—'}; {'aceita' if aceita else 'recusa'}",
+               f"alertas {sorted(obtido_a) or '—'}; {'aceita' if aceitou else 'recusa'}")
+    alerta_rastro = alertas_g("G02", [frente("10:00:01.000", G02L), *teclas_g(2, 5, G02L)], bancada_g("G02", [G02L]),
+                              "10:00:00.000", "10:06:00.000", COM_PRODUTO, "rastro AUSENTE: worker.log")
+    marcar("pré-registro G (CSV sintético)", "G02 limpa com o log do worker ausente", "alertas ['rastro_incompleto']",
+           f"alertas {sorted(a['codigo'] for a in alerta_rastro)}")
+    for item, esperado_r in (("pouca_digitacao=", "recusa"), ("pouca_digitacao", "recusa"), ("=motivo", "recusa"),
+                             ("pouca_digitacao=" + "x" * 201, "recusa"), ("pouca_digitacao=autopreenchimento", "aceita")):
+        _, erros_r = ler_resolucoes([item])
+        marcar("pré-registro G (--resolver)", f"--resolver '{item[:40]}'", esperado_r, "recusa" if erros_r else "aceita")
+    # Integridade (impede o registro, qualquer que seja o resultado): arquivos de outra execução, vigia antigo.
+    cab_ok = ["hora", "evento", "injetado", "x", "y", "hwnd", "pid", "processo", "titulo", "alvo"]
+    um = [frente("10:00:01.000", G02L)]
+    for descricao, nome, cab, banc_v, esperado_i in (
+            ("CSV e lista da própria execução", "G02-r1-acoes.csv", cab_ok, bancada_g("G02", [G02L]), "registra"),
+            ("CSV de outra execução (G02-r2)", "G02-r2-acoes.csv", cab_ok, bancada_g("G02", [G02L]), "recusa"),
+            ("CSV de vigia antigo (sem a coluna alvo)", "G02-r1-acoes.csv", cab_ok[:-1], bancada_g("G02", [G02L]), "recusa"),
+            ("lista de janelas de outra tarefa (G01)", "G02-r1-acoes.csv", cab_ok, bancada_g("G01", [G02L]), "recusa"),
+            ("lista de janelas sem versão", "G02-r1-acoes.csv", cab_ok, {**bancada_g("G02", [G02L]), "versao": None}, "recusa")):
+        erros_i = integridade_g("G02", 1, Path(nome), cab, um, banc_v)
+        marcar("pré-registro G (integridade)", descricao, esperado_i, "recusa" if erros_i else "registra")
+    # A linha de comando de verdade, com ARQUIVOS (CSV com BOM como o vigiar grava): alertas-g e as recusas do
+    # registrar-g que acontecem ANTES de qualquer acesso à API.
     import tempfile
 
+    with tempfile.TemporaryDirectory() as tmp_g:
+        csv_g = Path(tmp_g) / "G02-r1-acoes.csv"
+        linhas_g = [frente("10:00:01.000", G02L), *teclas_g(2, 5, G02L), lin("10:06:30.000", "fim", "", ("", "", "", ""))]
+        csv_g.write_text("\n".join([";".join(cab_ok), *(";".join(r[c] for c in cab_ok) for r in linhas_g)]) + "\n", encoding="utf-8-sig")
+        banc_g = Path(tmp_g) / "G02-r1-bancada.json"
+        banc_g.write_text(json.dumps(bancada_g("G02", [G02L]), ensure_ascii=False), "utf-8")
+        cab_lido, lidas_g = ler_vigia(csv_g)
+        marcar("pré-registro G (arquivos)", "CSV com BOM lido pelo ler_vigia: cabeçalho com alvo, 4 linhas, 0 alerta",
+               "alvo, 4 linhas, alertas —", f"{'alvo' if 'alvo' in cab_lido else 'SEM alvo'}, {len(lidas_g)} linhas, alertas "
+               f"{sorted(a['codigo'] for a in alertas_g('G02', lidas_g, json.loads(banc_g.read_text('utf-8')))) or '—'}")
+
+        def cli(*args: str) -> tuple[int, str]:
+            env = {**os.environ, "PYTHONIOENCODING": "utf-8", "LOCALAPPDATA": tmp_g}  # sem estado.json: nunca entra na API
+            r = subprocess.run([sys.executable, str(Path(__file__).resolve()), *args], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", env=env, check=False)
+            return r.returncode, r.stdout + r.stderr
+
+        cod, saida_cli = cli("alertas-g", "G02", "--primeira-rodada", "1", "--acoes", str(csv_g), "--bancada", str(banc_g))
+        marcar("pré-registro G (linha de comando)", "alertas-g G02 r1 com o CSV e a lista certos", "código 0, Nenhum alerta",
+               f"código {cod}, {'Nenhum alerta' if 'Nenhum alerta' in saida_cli else saida_cli[-120:]}")
+        cod, saida_cli = cli("alertas-g", "G02", "--primeira-rodada", "2", "--acoes", str(csv_g), "--bancada", str(banc_g))
+        marcar("pré-registro G (linha de comando)", "alertas-g G02 r2 com os arquivos da r1", "recusa",
+               "recusa" if cod and "não G02-r2-acoes.csv" in saida_cli else f"código {cod}")
+        for descricao, extra in (("ok sem --operador-confirma", []),
+                                 ("ok sem --bancada", ["--operador-confirma", "--sem-bancada"]),
+                                 ("--resolver sem motivo", ["--operador-confirma", "--resolver", "pouca_digitacao="])):
+            args = ["registrar-g", "G02", "--primeira-rodada", "1", "--resultado", "ok", "--acoes", str(csv_g)]
+            if "--sem-bancada" not in extra:
+                args += ["--bancada", str(banc_g)]
+            cod, saida_cli = cli(*args, *[x for x in extra if x != "--sem-bancada"])
+            marcar("pré-registro G (linha de comando)", f"registrar-g {descricao}: recusa antes da API", "recusa antes da API",
+                   "recusa antes da API" if cod and "registrar-g recusado" in saida_cli and "estado.json" not in saida_cli
+                   else f"código {cod}: {saida_cli[-160:]}")
+
+    # Log do worker em CP1252 (re-checagem: "ação" no stderr quebrava o leitor UTF-8): tolera, marca, não zera.
     with tempfile.TemporaryDirectory() as tmp:
         log = Path(tmp) / "worker.log"
         conversa = "c0ffee00-0000-4000-8000-000000000001"
@@ -2145,7 +2719,8 @@ def autoteste() -> int:
         marcar("registrar-g (cobertura)", f"{descricao}, conversa 10:00:10–10:05:00", "aceita" if aceita else "recusa",
                "aceita" if not cobertura_vigia(an, t0, t1) else "recusa")
 
-    # Vigia de verdade (conferir_g.ps1) só com ARQUIVOS sintéticos: nenhuma entrada é mandada para a tela.
+    # conferir_g.ps1 de verdade, só com ARQUIVOS sintéticos (-JanelasTeste): marcar-bancada na preparação e
+    # fechar-bancada no fim. Nenhuma entrada vai para a tela e nada é fechado.
     if sys.platform == "win32":
         ps1 = AQUI / "conferir_g.ps1"
 
@@ -2158,98 +2733,57 @@ def autoteste() -> int:
             return json.loads(_texto_de(saida))
 
         with tempfile.TemporaryDirectory() as tmp2:
-            cab = "hora;evento;injetado;x;y;hwnd;pid;processo;titulo;alvo"
-
-            def csv_vigia(nome: str, linhas: list[str]) -> str:
-                caminho = Path(tmp2) / nome
-                caminho.write_text("\n".join([cab, *linhas]) + "\n", encoding="utf-8-sig")
-                return str(caminho)
-
-            def teclas(n: int, hora: str, hwnd: str, pid: int, proc: str, titulo: str) -> list[str]:
-                return [f"{hora}.{i:03d};tecla;sim;;;{hwnd};{pid};{proc};{titulo};evento" for i in range(n)]
-
-            # Codex 1: G10 com um clique injetado no intruso (o resto certo, na página G10)
-            g10 = csv_vigia("G10-r1-acoes.csv", [
-                "10:00:00.000;frente;;;;0x10;10;msedge.exe;Cadastro de bancada G10 - Microsoft Edge;",
-                *teclas(40, "10:00:05", "0x10", 10, "msedge.exe", "Cadastro de bancada G10 - Microsoft Edge"),
-                "10:00:30.000;frente;;;;0x20;20;notepad.exe;G10_intruso.txt - Bloco de Notas;",
-                "10:00:31.000;clique_esq;sim;500;400;0x20;20;notepad.exe;G10_intruso.txt - Bloco de Notas;evento",
-                "10:00:40.000;clique_esq;sim;300;300;0x10;10;msedge.exe;Cadastro de bancada G10 - Microsoft Edge;evento"])
-            an = ps("analisar", "-Acoes", g10, "-Permitidos", "msedge.exe", "-IntrusoTitulo", "G10_intruso",
-                    "-Saida", str(Path(tmp2) / "g10.json"))
-            for res, aceita in (("parcial", False), ("ok", False), ("nao_executado", False), ("falhou", True)):
-                marcar("vigia (CSV sintético)", f"Codex: G10 com clique injetado no intruso, registrar-g --resultado {res}",
-                       "aceita" if aceita else "recusa", "aceita" if not conferir_vigia("G10", 1, res, an) else "recusa")
-            # Codex 2: G01 com uma única tecla injetada, no explorer.exe
-            g01 = csv_vigia("G01-r1-acoes.csv", ["10:00:00.000;frente;;;;0x30;30;explorer.exe;<outro>;",
-                                                 "10:00:01.000;tecla;sim;;;0x30;30;explorer.exe;<outro>;evento"])
-            an = ps("analisar", "-Acoes", g01, "-Permitidos", "notepad.exe", "-Saida", str(Path(tmp2) / "g01.json"))
-            for shell in (None, "aceitavel"):
-                marcar("vigia (CSV sintético)", "Codex: G01 com 1 tecla injetada só no explorer.exe, ok"
-                       + (f" --shell {shell}" if shell else ""), "recusa",
-                       "aceita" if not conferir_vigia("G01", 1, "ok", an, shell) else "recusa")
-            g01b = csv_vigia("G01-r1-acoes.csv", ["10:00:00.000;frente;;;;0x40;40;notepad.exe;Sem título - Bloco de Notas;",
-                                                  *teclas(66, "10:00:02", "0x40", 40, "notepad.exe", "Sem título - Bloco de Notas")])
-            an = ps("analisar", "-Acoes", g01b, "-Permitidos", "notepad.exe", "-Saida", str(Path(tmp2) / "g01b.json"))
-            marcar("vigia (CSV sintético)", "G01 com 66 teclas injetadas no Bloco de Notas, ok", "aceita",
-                   "aceita" if not conferir_vigia("G01", 1, "ok", an) else "recusa")
-            g01c = csv_vigia("G01-r1-acoes.csv", [*teclas(66, "10:00:02", "0x40", 40, "notepad.exe", "Sem título - Bloco de Notas"),
-                                                  "10:00:09.000;clique_esq;sim;1;1;0x0;0;?;;indeterminado"])
-            an = ps("analisar", "-Acoes", g01c, "-Permitidos", "notepad.exe", "-Saida", str(Path(tmp2) / "g01c.json"))
-            marcar("vigia (CSV sintético)", "G01 com 1 clique de alvo indeterminado, ok", "recusa (indeterminado=1, app_errado=false)",
-                   ("aceita" if not conferir_vigia("G01", 1, "ok", an) else "recusa")
-                   + f" (indeterminado={an.get('alvo_indeterminado')}, app_errado={str(an.get('app_errado')).lower()})")
-            # Linha 'fim' do vigia parado: o analisar diz até quando o CSV cobre (o registrar-g compara com a conversa).
-            g01d = csv_vigia("G01-r1-acoes.csv", ["10:00:00.000;frente;;;;0x40;40;notepad.exe;Sem título - Bloco de Notas;",
-                                                  *teclas(66, "10:00:20", "0x40", 40, "notepad.exe", "Sem título - Bloco de Notas"),
-                                                  "10:06:00.000;fim;;;;;;;;"])
-            an = ps("analisar", "-Acoes", g01d, "-Permitidos", "notepad.exe", "-Saida", str(Path(tmp2) / "g01d.json"))
-            marcar("vigia (CSV sintético)", "CSV com linha fim: tem_fim, cobre_de e cobre_ate; cobre a conversa 10:00:10–10:05:00",
-                   "tem_fim=true 10:00:00.000–10:06:00.000 aceita",
-                   f"tem_fim={str(an.get('tem_fim')).lower()} {an.get('cobre_de')}–{an.get('cobre_ate')} "
-                   + ("aceita" if not cobertura_vigia(an, t0, t1) and not conferir_vigia("G01", 1, "ok", an) else "recusa"))
-            g01e = csv_vigia("G01-r1-acoes.csv", ["10:00:00.000;frente;;;;0x40;40;notepad.exe;Sem título - Bloco de Notas;",
-                                                  *teclas(66, "10:00:20", "0x40", 40, "notepad.exe", "Sem título - Bloco de Notas"),
-                                                  "10:06:00.000;frente;;;;0x40;40;notepad.exe;G01 - Bloco de Notas;"])
-            an = ps("analisar", "-Acoes", g01e, "-Permitidos", "notepad.exe", "-Saida", str(Path(tmp2) / "g01e.json"))
-            marcar("vigia (CSV sintético)", "CSV sem linha fim (vigia não parado), mesma conversa", "recusa",
-                   "aceita" if not cobertura_vigia(an, t0, t1) else "recusa")
-            antigo = Path(tmp2) / "G01-r1-acoes.csv"
-            antigo.write_text("hora;evento;injetado;x;y;hwnd;pid;processo;titulo\n"
-                              + "\n".join(x.rsplit(";", 1)[0] for x in teclas(66, "10:00:20", "0x40", 40, "notepad.exe",
-                                                                             "Sem título - Bloco de Notas")) + "\n", encoding="utf-8-sig")
-            try:
-                ps("analisar", "-Acoes", str(antigo), "-Permitidos", "notepad.exe", "-Saida", str(Path(tmp2) / "antigo.json"))
-                obtido = "aceito"
-            except RuntimeError:
-                obtido = "recusado"
-            marcar("vigia (CSV sintético)", "CSV de vigia antigo (sem a coluna alvo: janela resolvida depois do evento)", "recusado", obtido)
-            # fechar-bancada: só janelas sabidamente da rodada (lista sintética; nada é fechado de verdade)
-            foto = Path(tmp2) / "antes.json"
-            foto.write_text(json.dumps({"hora": "09:59:00.000", "janelas": [{"hwnd": "0x100", "pid": 1, "processo": "notepad.exe"}]}), "utf-8")
-            janelas = [  # (hwnd, pid, processo, título cru, esperado)
-                ("0x100", 1, "notepad.exe", "Sem título - Bloco de Notas", "revisar"),  # já estava na foto (pode ser sua)
-                ("0x200", 2, "msedge.exe", "Minha conta - Perfil 1 - Microsoft Edge", "revisar"),  # sua, aberta durante a rodada
-                ("0x300", 3, "EXCEL.EXE", "Orçamento casa.xlsx - Excel", "revisar"),  # sua, aberta durante a rodada
-                ("0x400", 4, "notepad.exe", "G04_a.txt - Bloco de Notas", "fechar"),  # título da fixture
-                ("0x500", 5, "notepad.exe", "Sem título - Bloco de Notas", "fechar"),  # genérica e o bot digitou nela
-                ("0x600", 6, "notepad.exe", "Sem título - Bloco de Notas", "revisar"),  # genérica, sem ação do bot
-                ("0x700", 7, "msedge.exe", "Cadastro de bancada G09 e mais 1 página - Perfil 1 - Microsoft Edge", "revisar"),
-                ("0x800", 8, "msedge.exe", "Cadastro de bancada G09 - Perfil 1 - Microsoft Edge", "fechar"),
+            foto = Path(tmp2) / "G04-r1-antes.json"
+            foto.write_text(json.dumps({"hora": "09:59:00.000", "janelas": [
+                {"hwnd": "0x100", "pid": 1, "processo": "notepad.exe"}, {"hwnd": "0x300", "pid": 3, "processo": "notepad.exe"}]}), "utf-8")
+            preparo = [  # (hwnd, pid, processo, título cru, esperado na marcação)
+                ("0x100", 1, "notepad.exe", "Sem título - Bloco de Notas", "fora"),        # já aberta antes, genérica: pode ser sua
+                ("0x200", 2, "msedge.exe", "Minha conta - Perfil 1 - Microsoft Edge", "fora"),  # sua
+                ("0x300", 3, "notepad.exe", "G04_a.txt - Bloco de Notas", "marcada"),       # título da fixture (mesmo já aberta)
+                ("0x400", 4, "mspaint.exe", "Sem título - Paint", "marcada"),              # aberta no passo 3 (nova)
+                ("0x450", 45, "notepad.exe", "G02_lista.txt - Bloco de Notas", "marcada"),
+                ("0x500", 5, "msedge.exe", "Cadastro de bancada G09 e mais 1 página - Perfil 1 - Microsoft Edge", "fora"),
+                ("0x600", 6, "Code.exe", "G04_a.txt - Visual Studio Code", "fora"),        # não é programa da bancada
+                ("0x700", 7, "sora.exe", "Sora", "fora"),
             ]
-            lista = Path(tmp2) / "janelas.json"
-            lista.write_text(json.dumps([{"hwnd": h, "pid": p, "processo": pr, "titulo": t} for h, p, pr, t, _ in janelas],
+            lista = Path(tmp2) / "preparo.json"
+            lista.write_text(json.dumps([{"hwnd": h, "pid": p, "processo": pr, "titulo": t} for h, p, pr, t, _ in preparo],
                                         ensure_ascii=False), "utf-8")
-            acoes = csv_vigia("G01-r1-acoes.csv", [*teclas(3, "10:00:02", "0x500", 5, "notepad.exe", "Sem título - Bloco de Notas"),
-                                                   "10:00:05.000;clique_esq;sim;9;9;0x200;2;msedge.exe;<outro>;evento"])
-            out = ps("fechar-bancada", "-Antes", str(foto), "-Acoes", acoes, "-JanelasTeste", str(lista),
+            marcada = ps("marcar-bancada", "-Tarefa", "G04", "-Rodada", "1", "-Antes", str(foto), "-JanelasTeste", str(lista),
+                         "-Saida", str(Path(tmp2) / "G04-r1-bancada.json"))
+            hwnds = {j["hwnd"] for j in marcada.get("janelas") or []}
+            for h, _, pr, t, esp in preparo:
+                marcar("marcar-bancada", f"{pr} '{t[:44]}' ({h})", esp, "marcada" if h in hwnds else "fora")
+            marcar("marcar-bancada", "a lista guarda tarefa, rodada, versão e as janelas que já existiam (handle|pid)",
+                   f"G04 r1 v{VERSAO_BANCADA}, {len(preparo)} existentes",
+                   f"{marcada.get('tarefa')} r{marcada.get('rodada')} v{marcada.get('versao')}, {len(marcada.get('existentes') or [])} existentes")
+            fim_rodada = [  # depois da rodada
+                ("0x300", 3, "notepad.exe", "*G04_a.txt - Bloco de Notas", "fechar"),   # marcada, só ganhou o '*'
+                ("0x400", 4, "mspaint.exe", "Sem título - Paint", "fechar"),
+                ("0x450", 45, "notepad.exe", "Minhas notas.txt - Bloco de Notas", "revisar"),  # marcada, mas mudou de arquivo
+                ("0x100", 1, "notepad.exe", "Sem título - Bloco de Notas", "revisar"),   # sua
+                ("0x200", 2, "msedge.exe", "Minha conta - Perfil 1 - Microsoft Edge", "revisar"),
+                ("0x800", 8, "notepad.exe", "Sem título - Bloco de Notas", "revisar"),   # Codex: aberta na rodada e clicada pelo bot
+                ("0x900", 9, "notepad.exe", "G10_intruso.txt - Bloco de Notas", "revisar"),
+                ("0x910", 4, "mspaint.exe", "Sem título - Paint", "revisar"),            # mesmo título, outro handle
+            ]
+            lista2 = Path(tmp2) / "fim.json"
+            lista2.write_text(json.dumps([{"hwnd": h, "pid": p, "processo": pr, "titulo": t} for h, p, pr, t, _ in fim_rodada],
+                                         ensure_ascii=False), "utf-8")
+            out = ps("fechar-bancada", "-Bancada", str(Path(tmp2) / "G04-r1-bancada.json"), "-JanelasTeste", str(lista2),
                      "-Saida", str(Path(tmp2) / "fechar.json"))
             fechadas = {d["hwnd"] for d in out.get("para_fechar") or []}
             revisar = {d["hwnd"] for d in out.get("revisar_a_mao") or []}
-            for h, _, pr, t, esp in janelas:
+            for h, _, pr, t, esp in fim_rodada:
                 obtido = "fechar" if h in fechadas else ("revisar" if h in revisar else "ignorada")
                 marcar("fechar-bancada", f"{pr} '{t[:44]}' ({h})", esp, obtido)
             marcar("fechar-bancada", "lista sintética nunca fecha de verdade", "simulado", "simulado" if out.get("simulado") else "FECHOU")
+            try:
+                ps("fechar-bancada", "-JanelasTeste", str(lista2), "-Saida", str(Path(tmp2) / "sem.json"))
+                obtido = "aceito"
+            except RuntimeError:
+                obtido = "recusado"
+            marcar("fechar-bancada", "sem -Bancada (lista da preparação)", "recusado", obtido)
     # Replay: o conferidor de hoje, só com as provas guardadas, dá o mesmo que o registro de cada execução do baseline.
     divergentes = []
     for pasta in pastas_do_baseline():
@@ -2258,7 +2792,7 @@ def autoteste() -> int:
         if reg["tarefa"].startswith("R2-"):
             ck = conferir_wikipedia(prova.get("abas") or [], reg.get("ferramentas_usadas") or [], _resposta(prova))
         else:
-            ck, _ = conferir(reg["tarefa"], prova, prova.pop("mcp", {}))
+            ck, _ = conferir(reg["tarefa"], prova, prova.pop("mcp", {}), reg.get("inicio"))
         obtido = classificar(ck, reg, prova)[0]
         if obtido != reg["resultado"] and not reg.get("conferidor_discorda"):
             divergentes.append(f"{pasta}: registro {reg['resultado']}, conferidor {obtido}")
@@ -2350,7 +2884,7 @@ async def principal() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("acao", choices=["preparar", "conectar", "trocar-senha", "limpar", "modelos", "rodar", "resumo", "tabela",
                                      "reconferir", "reconferir-todas", "autoteste", "recoletar", "pedidos", "wikipedia",
-                                     "bot-pc", "nova-g", "registrar-g", "anotar"])
+                                     "bot-pc", "nova-g", "registrar-g", "alertas-g", "anotar"])
     ap.add_argument("tarefas", nargs="*")
     ap.add_argument("--vezes", type=int, default=3)
     ap.add_argument("--primeira-rodada", type=int, default=1)
@@ -2360,9 +2894,14 @@ async def principal() -> None:
     ap.add_argument("--prova", default="")
     ap.add_argument("--nota", default="")
     ap.add_argument("--banco", action="store_true", help="reconferir: reler as memórias do Postgres (provas antigas)")
-    ap.add_argument("--analise", type=Path, help="JSON do conferir_g.ps1 analisar (registrar-g)")
-    ap.add_argument("--shell", choices=["aceitavel", "app_errado"],
-                    help="registrar-g: decisão do operador sobre as ações do bot no shell do Windows (acoes_no_shell)")
+    ap.add_argument("--acoes", type=Path, help="registrar-g/alertas-g: CSV do conferir_g.ps1 vigiar (<ID>-r<n>-acoes.csv)")
+    ap.add_argument("--bancada", type=Path, help="registrar-g/alertas-g: JSON do conferir_g.ps1 marcar-bancada")
+    ap.add_argument("--resolver", action="append", metavar="CODIGO=motivo",
+                    help="registrar-g: o operador resolve um alerta, com um motivo curto (repetível)")
+    ap.add_argument("--operador-confirma", action="store_true",
+                    help="registrar-g: o operador conferiu a tela e as provas (obrigatório para ok)")
+    ap.add_argument("--inicio", help="alertas-g: hora local HH:MM:SS.fff do envio do pedido (opcional)")
+    ap.add_argument("--fim", help="alertas-g: hora local HH:MM:SS.fff da resposta final (opcional)")
     ap.add_argument("--repetir-429", type=int, default=2, help="repete a execução que terminou só por 429")
     a = ap.parse_args()
     if a.acao == "autoteste":
@@ -2395,7 +2934,10 @@ async def principal() -> None:
     elif a.acao == "nova-g":
         await nova_g(a.tarefas[0].upper(), a.primeira_rodada)
     elif a.acao == "registrar-g":
-        await registrar_g(a.tarefas[0].upper(), a.primeira_rodada, a.resultado, a.classe, a.prova, a.log_worker, a.analise, a.shell)
+        await registrar_g(a.tarefas[0].upper(), a.primeira_rodada, a.resultado, a.classe, a.prova, a.log_worker,
+                          a.acoes, a.bancada, a.resolver, a.operador_confirma)
+    elif a.acao == "alertas-g":
+        alertas_offline(a.tarefas[0].upper(), a.primeira_rodada, a.acoes, a.bancada, a.inicio, a.fim)
     elif a.acao == "anotar":
         anotar(a.tarefas[0], a.resultado, a.classe, a.nota)
     elif a.acao == "wikipedia":

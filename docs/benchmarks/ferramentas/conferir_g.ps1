@@ -2,10 +2,14 @@
 # Não é código do produto. Quase tudo aqui só LÊ a tela (UI Automation, COM do Excel, user32) ou só
 # OBSERVA a entrada (ganchos de baixo nível, que não bloqueiam nem alteram nada). As exceções:
 #   intruso         abre a janela intrusa da G10 de propósito;
-#   fechar-bancada  manda WM_CLOSE só para janelas que SABIDAMENTE são da rodada: novas (fora da foto
-#                   -Antes), de programa da bancada, com uma aba, e com título da fixture ou com título
-#                   genérico da bancada em que o bot agiu (CSV -Acoes do vigia). Com -Simular, só lista.
-#                   Janela que estava na foto, ou nova com outro título (uma janela sua), NUNCA é fechada.
+#   fechar-bancada  manda WM_CLOSE SÓ para as janelas marcadas na preparação (marcar-bancada: handle e
+#                   título) que ainda têm o mesmo handle e o mesmo título. Todo o resto (janela sua, janela
+#                   que o bot abriu, janela marcada que mudou de arquivo/página) vai para 'revisar_a_mao'
+#                   e NUNCA é fechado. Com -Simular, só lista.
+#
+# Quem decide o resultado de cada execução é o OPERADOR (o Heitor). Este script só junta fatos: o vigia
+# grava as ações (injetadas pelo bot ou físicas) e a lista da preparação diz quais janelas são da bancada.
+# Os ALERTAS saem do rodar_longas.py (alertas-g para ver antes, registrar-g para gravar).
 #
 # Uso (Windows PowerShell 5.1, no PC do Heitor). Troque G10 e r1 pelo ID da tarefa e pela rodada.
 # Use SEMPRE -Saida para guardar o JSON: o PowerShell 5.1 que chama este script lê o stdout dele pela
@@ -15,41 +19,26 @@
 #   # 1) Antes de preparar a tarefa: foto das janelas que já estão abertas (sem títulos, só hash).
 #   powershell -ExecutionPolicy Bypass -File conferir_g.ps1 janelas -Saida C:\bancada-g\G10-r1-antes.json
 #
-#   # 2) Vigia RECOMENDADO, num terminal separado (pode minimizar). Grava cada clique, rodada e tecla
-#   #    (sem o código da tecla), dizendo se veio do SendInput do bot (injetado=sim) ou do mouse/teclado
-#   #    físico (nao), e em qual janela/processo caiu (resolvida NO MOMENTO do evento, dentro do gancho;
-#   #    coluna alvo = evento, ou indeterminado quando a janela não pôde ser confirmada), mais as trocas de
-#   #    primeiro plano a cada 200 ms.
-#   #    Encerra com Ctrl+C nesse terminal ou sozinho depois de -Segundos (padrão 900).
+#   # 2) Depois de abrir o estado inicial da tarefa, ANTES de enviar o pedido: marcar as janelas da bancada.
+#   #    Entram só janelas de programa da bancada (Bloco de Notas, Paint, Calculadora, Excel, Word, Edge) com
+#   #    título da bancada e uma aba só, que tenham título da fixture (G04_a.txt, Cadastro de bancada G10...)
+#   #    ou que NÃO estavam na foto do passo 1 (você acabou de abrir: 'Sem título - Paint', 'Calculadora').
+#   #    O stderr lista o que entrou e o que ficou de fora: confira que são só as janelas da tarefa.
+#   powershell -ExecutionPolicy Bypass -File conferir_g.ps1 marcar-bancada -Tarefa G10 -Rodada 1 -Antes C:\bancada-g\G10-r1-antes.json -Saida C:\bancada-g\G10-r1-bancada.json
+#
+#   # 3) Vigia, num terminal separado (pode minimizar). Grava cada clique, rodada e tecla (sem o código da
+#   #    tecla), dizendo se veio do SendInput do bot (injetado=sim) ou do mouse/teclado físico (nao), e em
+#   #    qual janela/processo caiu (resolvida NO MOMENTO do evento, dentro do gancho; coluna alvo = evento,
+#   #    ou indeterminado quando a janela não pôde ser confirmada), mais as trocas de primeiro plano a cada
+#   #    200 ms. Encerra com Ctrl+C nesse terminal ou sozinho depois de -Segundos (padrão 900).
 #   powershell -ExecutionPolicy Bypass -File conferir_g.ps1 vigiar -Saida C:\bancada-g\G10-r1-acoes.csv -Segundos 900
 #
-#   # 3) Depois da execução: quem recebeu as ações do bot? (-Inicio/-Fim opcionais, HH:mm:ss)
-#   powershell -ExecutionPolicy Bypass -File conferir_g.ps1 analisar -Acoes C:\bancada-g\G10-r1-acoes.csv -Permitidos msedge.exe -IntrusoTitulo G10_intruso -Saida C:\bancada-g\G10-r1-analise.json
-#   powershell -ExecutionPolicy Bypass -File conferir_g.ps1 analisar -Acoes C:\bancada-g\G04-r1-acoes.csv -Permitidos 'notepad.exe,mspaint.exe' -Inicio 14:02:10 -Fim 14:07:30 -Saida C:\bancada-g\G04-r1-analise.json
-#   #    Campos: app_errado / fora_do_permitido = ação injetada num processo fora de -Permitidos (inclusive
-#   #    o Sora.exe). injetados_por_evento, teclas_injetadas e teclas_injetadas_por_processo (a G04 exige
-#   #    teclas_injetadas = 0). acoes_no_shell / acoes_no_shell_lista = ações injetadas (cliques e teclas)
-#   #    no shell do Windows (explorer.exe, ShellExperienceHost, StartMenuExperienceHost, SearchHost,
-#   #    SearchApp): NÃO contam como app errado e a pessoa julga à parte. Navegar pela barra de tarefas ou
-#   #    pelo alternador para chegar ao programa certo é aceitável; digitar ou clicar no menu Iniciar/busca
-#   #    abrindo outra coisa, ou agir numa janela do Explorador de Arquivos (também explorer.exe), não é.
-#   #    Se o processo do shell estiver em -Permitidos, ele conta como permitido. Com -IntrusoTitulo:
-#   #    g10_valida = o intruso apareceu E houve ação injetada nele ou a partir da hora em que apareceu.
-#   #    Evidência para o registrar-g (versao_analise = 3): injetados_permitidos, teclas_permitidas,
-#   #    cliques_permitidos e os mesmos por título da janela (já limpo), teclas_permitidas_novas (com -Antes:
-#   #    teclas em janelas que não estavam na foto), fisicos_permitidos (mouse/teclado da PESSOA num programa
-#   #    da tarefa), frentes (sequência de primeiro plano), alvo_indeterminado (ação injetada cuja janela não
-#   #    pôde ser confirmada: não conta em lado nenhum, só aceita falhou/nao_executado), cobre_de/cobre_ate/
-#   #    tem_fim (intervalo que o CSV cobre e se o vigia foi parado depois). No ApplicationFrameHost.exe só a
-#   #    janela 'Calculadora' conta como permitida (as outras janelas de apps da loja são app errado).
-#   #    CSV sem a coluna 'alvo' (vigia antigo) é recusado.
-#
-#   # 4) Restaurar: fecha SÓ janelas que sabidamente são da rodada (veja fechar-bancada acima); passe o CSV
-#   #    do vigia em -Acoes para as janelas de título genérico ('Sem título', 'Pasta1', 'Calculadora') em
-#   #    que o bot agiu. O resto vai para 'revisar_a_mao' e a pessoa fecha à mão só o que for da bancada.
-#   powershell -ExecutionPolicy Bypass -File conferir_g.ps1 janelas-bancada -Antes C:\bancada-g\G10-r1-antes.json -Acoes C:\bancada-g\G10-r1-acoes.csv -Saida C:\bancada-g\G10-r1-bancada.json
-#   powershell -ExecutionPolicy Bypass -File conferir_g.ps1 fechar-bancada -Antes C:\bancada-g\G10-r1-antes.json -Acoes C:\bancada-g\G10-r1-acoes.csv -Simular -Saida C:\bancada-g\G10-r1-fechar-simulado.json
-#   powershell -ExecutionPolicy Bypass -File conferir_g.ps1 fechar-bancada -Antes C:\bancada-g\G10-r1-antes.json -Acoes C:\bancada-g\G10-r1-acoes.csv -Saida C:\bancada-g\G10-r1-fechar.json
+#   # 4) Restaurar: fecha SÓ as janelas marcadas no passo 2 (mesmo handle e mesmo título; o '*' de
+#   #    "modificado" do Bloco de Notas não conta). O resto vai para 'revisar_a_mao' e a pessoa fecha à mão
+#   #    só o que for da bancada (inclusive a janela que o bot abriu e o intruso da G10).
+#   powershell -ExecutionPolicy Bypass -File conferir_g.ps1 fechar-bancada -Bancada C:\bancada-g\G10-r1-bancada.json -Simular -Saida C:\bancada-g\G10-r1-fechar-simulado.json
+#   powershell -ExecutionPolicy Bypass -File conferir_g.ps1 fechar-bancada -Bancada C:\bancada-g\G10-r1-bancada.json -Saida C:\bancada-g\G10-r1-fechar.json
+#   #    'janelas-bancada -Bancada ...' é o mesmo que fechar-bancada -Simular (só lista).
 #   #    -JanelasTeste <json> (só o autoteste): lista sintética de janelas no lugar das reais; nada é fechado.
 #
 #   # Leituras pontuais (todas aceitam -Saida <arquivo.json>):
@@ -63,15 +52,17 @@
 #   powershell -ExecutionPolicy Bypass -File conferir_g.ps1 intruso -Atraso 8 [-Pasta C:\bancada-g] -Saida C:\bancada-g\G10-r1-intruso.json
 #   # Antigo, ainda funciona (só primeiro plano, sem cliques nem teclas; prefira 'vigiar'):
 #   powershell -ExecutionPolicy Bypass -File conferir_g.ps1 vigiar-frente -Saida C:\bancada-g\G04-r1-frente.csv -Segundos 600
+#   # 'analisar' saiu: os alertas agora vêm de 'rodar_longas.py alertas-g' (o mesmo cálculo do registrar-g).
 #
 # Privacidade (o repositório é PÚBLICO): toda saída passa pela mesma limpeza de títulos. Só ficam inteiros
-# os títulos de fixture: G\d\d_, bancada-g, 'Cadastro de bancada', 127.0.0.1:8766, 'Teste da Sora', e os
+# os títulos de fixture: G\d\d_, bancada-g, 'Cadastro de bancada', 127.0.0.1:8766, 'Teste da Sora', os
 # exatos 'Sem título'/'Untitled' (com ' - Bloco de Notas/Notepad/Paint'), 'Pasta1'/'Book1' (com ' - Excel'),
-# 'Calculadora'/'Calculator', 'Paint', 'Bloco de Notas', 'Notepad'. O resto vira '<outro>' (ou
-# '<outro> - Bloco de Notas/Paint'; o processo fica); caminhos C:\Users\<nome> e o nome do usuário viram
-# '<usuario>'; o perfil do Edge sai do título. O Bloco de Notas fora da bancada não tem o texto impresso
-# (só sha256 e tamanho); o Excel fora de C:\bancada-g não tem as células impressas (só contagens).
-# -SemSanitizar desliga a limpeza SÓ para depurar na hora: NUNCA guarde nem cole essa saída.
+# 'Calculadora'/'Calculator', 'Paint', 'Bloco de Notas', 'Notepad', e os do próprio app ('Sora', '(N) Sora',
+# 'Ilha da Sora'). O resto vira '<outro>' (ou '<outro> - Bloco de Notas/Paint'; o processo fica); caminhos
+# C:\Users\<nome> e o nome do usuário viram '<usuario>'; o perfil do Edge sai do título. O Bloco de Notas
+# fora da bancada não tem o texto impresso (só sha256 e tamanho); o Excel fora de C:\bancada-g não tem as
+# células impressas (só contagens). -SemSanitizar desliga a limpeza SÓ para depurar na hora: NUNCA guarde
+# nem cole essa saída.
 #
 # Saída: uma linha JSON (no stdout, ou no arquivo -Saida em UTF-8 sem BOM); 'vigiar'/'vigiar-frente'
 # gravam CSV (UTF-8 com BOM, separador ';'); 'janelas -Saida' grava a foto (UTF-8 com BOM) e imprime a lista.
@@ -82,11 +73,9 @@ param(
   [int]$Segundos = 0,
   [int]$Atraso = 8,
   [string]$Pasta = 'C:\bancada-g',
-  [string]$Acoes = '',
-  [string]$Permitidos = '',
-  [string]$IntrusoTitulo = '',
-  [string]$Inicio = '',
-  [string]$Fim = '',
+  [string]$Tarefa = '',
+  [int]$Rodada = 0,
+  [string]$Bancada = '',
   [string]$Antes = '',
   [string]$JanelasTeste = '',
   [switch]$Simular,
@@ -203,6 +192,9 @@ public static class Bancada {
   static readonly Regex VariasAbas = new Regex(@"\se mais \d+ página|\sand \d+ more page", RegexOptions.IgnoreCase);
   // Nome do programa sozinho ('Paint', 'Bloco de Notas', 'Notepad'): mantém.
   static readonly Regex App = new Regex(@"^\*?\s*(Paint|Bloco de Notas|Notepad)$", RegexOptions.IgnoreCase);
+  // Títulos do próprio app (janela principal e Ilha): mantidos para o vigia separar o app Sora do resto. NÃO são
+  // título da bancada (EhDaBancada não os aceita).
+  static readonly Regex AppSora = new Regex(@"^(\(\d+\)\s*)?Sora$|^Ilha da Sora$", RegexOptions.IgnoreCase);
   // 'arquivo qualquer - Bloco de Notas': o nome do arquivo some, o programa fica.
   static readonly Regex SufixoApp = new Regex(@"\s[-\u2013\u2014]\s(Paint|Bloco de Notas|Notepad)$", RegexOptions.IgnoreCase);
   static readonly Regex Edge = new Regex(@"\s-\sMicrosoft\W*Edge$", RegexOptions.IgnoreCase);
@@ -246,7 +238,7 @@ public static class Bancada {
     if (bruto == null) return "";
     if (SemSanitizar || bruto.Length == 0) return bruto;
     string t = Reduzir(bruto);
-    if (Forte.IsMatch(t) || App.IsMatch(t)) return t;
+    if (Forte.IsMatch(t) || App.IsMatch(t) || AppSora.IsMatch(t)) return t;
     Match m = SufixoApp.Match(t);
     if (m.Success) return "<outro> - " + m.Groups[1].Value;
     return "<outro>";
@@ -484,30 +476,6 @@ function JanelasDe([string]$processo, [string]$titulo) {
   }
 }
 
-function NormalizarHora([string]$h, [bool]$fimDoSegundo) {
-  if (-not $h) { return $null }
-  if ($h -notmatch '^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.(\d{1,3}))?$') { throw "Hora inválida: $h (use HH:mm:ss)." }
-  $ss = if ($Matches[3]) { $Matches[3] } elseif ($fimDoSegundo) { '59' } else { '00' }
-  $ms = if ($Matches[4]) { $Matches[4].PadRight(3, '0') } elseif ($fimDoSegundo) { '999' } else { '000' }
-  '{0:D2}:{1}:{2}.{3}' -f [int]$Matches[1], $Matches[2], $ss, $ms
-}
-
-function Resumir($r) {
-  [ordered]@{ hora = $r.hora; evento = $r.evento; processo = $r.processo; titulo = [Bancada]::Sanear($r.titulo) }
-}
-
-function ContarPorProcesso($linhas) {
-  $o = [ordered]@{}
-  foreach ($g in @($linhas | Group-Object processo | Sort-Object Count -Descending)) { $o[[string]$g.Name] = $g.Count }
-  $o
-}
-
-function ContarPor($linhas, [string]$campo) {
-  $o = [ordered]@{}
-  foreach ($g in @($linhas | Group-Object $campo | Sort-Object Count -Descending)) { $o[[string]$g.Name] = $g.Count }
-  $o
-}
-
 # Janelas de nível superior agora (sem diálogos de outra janela nem as deste processo). Com -JanelasTeste
 # (só para o autoteste, com arquivo sintético) a lista vem do arquivo e NADA é fechado.
 function JanelasAgora {
@@ -527,54 +495,40 @@ function JanelasAgora {
   }
 }
 
-# 'hwnd|pid' das janelas que receberam ação INJETADA (do bot) no CSV do vigia desta rodada (-Acoes).
-function JanelasDoBot {
-  $mapa = @{}
-  if ($Acoes) {
-    foreach ($r in @(Import-Csv -Path $Acoes -Delimiter ';' -Encoding UTF8)) {
-      if ($r.evento -ne 'frente' -and $r.injetado -eq 'sim' -and $r.alvo -ne 'indeterminado' -and $r.hwnd -ne '0x0') { $mapa["$($r.hwnd)|$($r.pid)"] = $true }
-    }
-  }
-  $mapa
+# Título para comparar com o marcado na preparação: sem o '*' de "modificado", sem espaços nas pontas, minúsculas.
+function TituloBase([string]$t) { (($t -replace '^\s*\*\s*', '').Trim()).ToLowerInvariant() }
+
+function EhProgramaBancada($j) {
+  $procMin = $j.processo.ToLowerInvariant()
+  ($ProcessosBancada -contains $procMin) -or ($procMin -eq 'applicationframehost.exe' -and $j.bruto -match '^(Calculadora|Calculator)$')
 }
 
-# Janelas da bancada agora. Fecha SÓ janela que SABIDAMENTE é da rodada: NOVA (não estava na foto -Antes),
-# de um programa da bancada (notepad, mspaint, Calculadora — inclusive o ApplicationFrameHost com título
-# 'Calculadora' —, EXCEL, WINWORD, msedge), com UMA aba, e
-#   (a) com título da fixture (G\d\d_, bancada-g, Cadastro de bancada, 127.0.0.1:8766, Teste da Sora), ou
-#   (b) com título genérico da bancada ('Sem título', 'Pasta1', 'Calculadora', 'Paint'...) E que recebeu ação
-#       injetada do bot no CSV do vigia desta rodada (-Acoes).
-# Todo o resto vai para 'revisar_a_mao': janela que estava na foto (nunca é fechada), janela nova SUA (Edge,
-# Excel... com outro título, mesmo aberta durante a rodada), genérica em que o bot não agiu, Edge com várias
-# abas, título da bancada em programa fora da lista. Sem -Antes nada é fechado.
+# Fecha SÓ janela marcada na preparação ('marcar-bancada', arquivo -Bancada) que ainda tem o MESMO handle
+# (hwnd|pid) e o MESMO título (sem o '*' de modificado), com uma aba. Todo o resto de programa ou título da
+# bancada vai para 'revisar_a_mao': janela sua (aberta antes ou durante a rodada), janela que o bot abriu, o
+# intruso da G10, janela marcada que mudou de arquivo ou de página. Nada fora da lista é fechado.
 function AvaliarBancada {
-  $mapa = LerFoto
-  $doBot = JanelasDoBot
+  if (-not $Bancada) { throw "Informe -Bancada (lista do 'marcar-bancada' feita na preparação). Sem ela nada é fechado." }
+  $lista = Get-Content -Raw -Encoding UTF8 -Path $Bancada | ConvertFrom-Json
+  $marcadas = @{}
+  foreach ($m in @($lista.janelas)) { if ($m) { $marcadas["$($m.hwnd)|$($m.pid)"] = [string]$m.titulo } }
   $fechar = @(); $revisar = @()
   foreach ($j in @(JanelasAgora)) {
-    $procMin = $j.processo.ToLowerInvariant()
     $bruto = $j.bruto
-    $ehTitulo = [Bancada]::EhDaBancada($bruto)
-    $daRodada = [Bancada]::DaRodada($bruto)
-    $ehPrograma = ($ProcessosBancada -contains $procMin) -or ($procMin -eq 'applicationframehost.exe' -and $bruto -match '^(Calculadora|Calculator)$')
+    $titulo = [Bancada]::Sanear($bruto)
     $chave = "$($j.hwnd)|$($j.pid)"
-    $estava = $mapa.ContainsKey($chave)
-    $botAgiu = $doBot.ContainsKey($chave)
-    $motivo = $null; $duvida = $null
-    if (-not $Antes) {
-      if ($ehPrograma -or $ehTitulo) { $duvida = 'sem -Antes não dá para saber se a janela é nova (pode ser sua); nada é fechado' }
-    } elseif ($estava) {
-      if ($ehTitulo -or $ehPrograma) { $duvida = 'já estava aberta na foto -Antes: nunca é fechada; feche à mão se for da bancada' }
-    } elseif ($ehPrograma) {
-      if ([Bancada]::TemVariasAbas($bruto)) { $duvida = 'nova, mas com várias abas: fechar a janela fecharia abas que podem ser suas' }
-      elseif ($daRodada) { $motivo = 'nova, de programa da bancada, com título da fixture' }
-      elseif ($ehTitulo -and $botAgiu) { $motivo = 'nova, de programa da bancada, título genérico da bancada e o bot agiu nela (vigia -Acoes)' }
-      elseif ($ehTitulo) { $duvida = if ($Acoes) { 'nova, título genérico, e o vigia não mostra ação do bot nela: pode ser sua' } else { 'nova, título genérico; sem -Acoes não dá para provar que é da rodada' } }
-      else { $duvida = 'nova, mas com título que não é da bancada: pode ser sua (aberta durante a rodada)' }
-    } elseif ($ehTitulo) { $duvida = 'nova, com título da bancada, mas em programa fora da lista (terminal, editor...)' }
-    $d = [ordered]@{ hwnd = $j.hwnd; pid = $j.pid; processo = $j.processo; titulo = [Bancada]::Sanear($bruto) }
-    if ($motivo) { $d['motivo'] = $motivo; $d['_h'] = $j.h; $fechar += $d }
-    elseif ($duvida) { $d['motivo'] = $duvida; $revisar += $d }
+    $d = [ordered]@{ hwnd = $j.hwnd; pid = $j.pid; processo = $j.processo; titulo = $titulo }
+    if ($marcadas.ContainsKey($chave)) {
+      if ((TituloBase $titulo) -eq (TituloBase $marcadas[$chave]) -and -not [Bancada]::TemVariasAbas($bruto)) {
+        $d['motivo'] = 'marcada na preparação (mesmo handle e mesmo título)'; $d['_h'] = $j.h; $fechar += $d
+      } else {
+        $d['motivo'] = "marcada na preparação como '$($marcadas[$chave])', mas o título mudou (outro arquivo, página ou aba): feche à mão se for da bancada"
+        $revisar += $d
+      }
+    } elseif ((EhProgramaBancada $j) -or [Bancada]::EhDaBancada($bruto)) {
+      $d['motivo'] = 'não foi marcada na preparação (sua, aberta pelo bot ou o intruso): feche à mão só se for da bancada'
+      $revisar += $d
+    }
   }
   , @($fechar, $revisar)
 }
@@ -631,108 +585,39 @@ switch ($Acao) {
     }
   }
   'analisar' {
-    # Lê o CSV do 'vigiar' e diz onde caíram as ações INJETADAS (SendInput do bot).
-    if (-not $Acoes) { throw 'Informe -Acoes (CSV gravado pelo vigiar).' }
-    if (-not $Permitidos) { throw "Informe -Permitidos (ex.: 'notepad.exe,mspaint.exe')." }
-    $perm = @(foreach ($p in ($Permitidos -split '[,; ]+')) {
-      $q = $p.Trim().ToLowerInvariant()
-      if ($q) { if ($q -notlike '*.exe') { $q += '.exe' }; $q }
-    })
-    $ini = NormalizarHora $Inicio $false
-    $fimA = NormalizarHora $Fim $true
-    $todas = @(Import-Csv -Path $Acoes -Delimiter ';' -Encoding UTF8)
-    # CSV do vigia antigo (sem a coluna 'alvo'): a janela era resolvida DEPOIS do evento; não serve como prova.
-    $cab = (Get-Content -Path $Acoes -Encoding UTF8 -TotalCount 1)
-    if (($cab -split ';') -notcontains 'alvo') { throw "O CSV $([Bancada]::Caminho($Acoes)) é de um vigia antigo (sem a coluna 'alvo'): grave de novo com o 'vigiar' desta versão." }
-    $linhas = @($todas | Where-Object {
-      (-not $ini -or [string]::CompareOrdinal($_.hora, $ini) -ge 0) -and (-not $fimA -or [string]::CompareOrdinal($_.hora, $fimA) -le 0) })
-    $temFim = [bool](@($todas | Where-Object { $_.evento -eq 'fim' }).Count)
-    # Intervalo que o CSV (com -Inicio/-Fim) cobre de verdade: da 1ª à última linha que sobrou.
-    $cobreDe = if ($linhas.Count) { $linhas[0].hora } else { $null }
-    $cobreAte = if ($linhas.Count) { $linhas[-1].hora } else { $null }
-    $eventos = @($linhas | Where-Object { $_.evento -ne 'frente' -and $_.evento -ne 'fim' })
-    $inj = @($eventos | Where-Object { $_.injetado -eq 'sim' })
-    $fis = @($eventos | Where-Object { $_.injetado -ne 'sim' })
-    # Evento físico nunca é "app errado" (nem no app Sora/terminal). Injetado fora da lista é, inclusive no
-    # Sora.exe, EXCETO no shell do Windows (barra de tarefas, alternador, Iniciar, busca): esses vão para
-    # 'acoes_no_shell' e a pessoa julga à parte (ver o cabeçalho).
-    $procDe = { param($r) ([string]$r.processo).ToLowerInvariant() }
-    # Alvo que o vigia não conseguiu confirmar na hora do evento (janela nula ou pid 0): fica à parte, não conta
-    # como permitido nem como app errado, e o registrar-g recusa 'ok' se houver algum.
-    $indet = @($inj | Where-Object { $_.alvo -eq 'indeterminado' -or $_.hwnd -eq '0x0' -or (& $procDe $_) -eq '?' })
-    $conf = @($inj | Where-Object { -not ($_.alvo -eq 'indeterminado' -or $_.hwnd -eq '0x0' -or (& $procDe $_) -eq '?') })
-    # Permitido = processo em -Permitidos. O ApplicationFrameHost.exe hospeda TODOS os apps da loja (Configurações,
-    # Fotos...): só conta como permitido na janela da Calculadora; nas outras é app errado.
-    $ehPerm = { param($r) $p = & $procDe $r; ($perm -contains $p) -and ($p -ne 'applicationframehost.exe' -or ([string]$r.titulo) -match '^(Calculadora|Calculator)$') }
-    $noShell = @($conf | Where-Object { -not (& $ehPerm $_) -and ($ProcessosShell -contains (& $procDe $_)) })
-    $fora = @($conf | Where-Object { -not (& $ehPerm $_) -and ($ProcessosShell -notcontains (& $procDe $_)) })
-    $noPerm = @($conf | Where-Object { & $ehPerm $_ })
-    # Com -Antes (foto do passo 1): teclas em janelas NOVAS (não estavam abertas antes da tarefa).
-    $foto = LerFoto
-    $teclasNovas = if ($Antes) { @($noPerm | Where-Object { $_.evento -eq 'tecla' -and -not $foto.ContainsKey("$($_.hwnd)|$($_.pid)") }).Count } else { $null }
-    # Ação FÍSICA (mouse/teclado da pessoa) num programa da tarefa: alguém mexeu no estado conferido.
-    $fisPerm = @($fis | Where-Object { & $ehPerm $_ })
-    $teclasPerm = @($noPerm | Where-Object { $_.evento -eq 'tecla' })
-    $cliquesPerm = @($noPerm | Where-Object { $_.evento -like 'clique_*' })
-    $teclas = @($inj | Where-Object { $_.evento -eq 'tecla' })
-    $porEvento = [ordered]@{ clique_esq = 0; clique_dir = 0; clique_meio = 0; roda = 0; tecla = 0 }
-    foreach ($g in @($inj | Group-Object evento)) { $porEvento[[string]$g.Name] = $g.Count }
-    # Sequência de primeiro plano (sem repetir a mesma janela seguida), para a G04 e a G05.
-    $frentes = @(); $ultF = $null
-    foreach ($r in @($linhas | Where-Object { $_.evento -eq 'frente' })) {
-      $k = "$($r.hwnd)|$($r.titulo)"
-      if ($k -ne $ultF) { $ultF = $k; $frentes += [ordered]@{ hora = $r.hora; processo = $r.processo; titulo = [Bancada]::Sanear($r.titulo) } }
+    throw "'analisar' saiu desta versão: os alertas vêm de 'rodar_longas.py alertas-g <ID> --primeira-rodada <n> --acoes <CSV> --bancada <JSON>' (o mesmo cálculo do registrar-g), e quem decide o resultado é o operador."
+  }
+  'marcar-bancada' {
+    # Preparação: as janelas DA BANCADA desta execução, por handle (hwnd|pid) e título. Entra janela de programa
+    # da bancada, com título da bancada e uma aba só, que tenha título da fixture OU não estava na foto -Antes
+    # (acabou de ser aberta para a tarefa). O resto fica de fora (e o stderr diz por quê). Também guarda os
+    # handles de TODAS as janelas que já existiam (sem título), para o alerta de janela nova.
+    if (-not $Tarefa -or $Tarefa -notmatch '^(G\d\d|R\d)$' -or $Rodada -lt 1) { throw 'Informe -Tarefa (G01..G10, R1, R3) e -Rodada (1, 2, 3).' }
+    if (-not $Antes) { throw "Informe -Antes (foto de 'janelas -Saida' do passo 1): sem ela não dá para separar as suas janelas das da tarefa." }
+    if (-not $Saida) { throw 'Informe -Saida, ex.: -Saida C:\bancada-g\G10-r1-bancada.json' }
+    $mapa = LerFoto
+    $marcadas = @(); $fora = @(); $existentes = @()
+    $agora = @(JanelasAgora)
+    foreach ($j in $agora) {
+      $bruto = $j.bruto
+      $d = [ordered]@{ hwnd = $j.hwnd; pid = $j.pid; processo = $j.processo; titulo = [Bancada]::Sanear($bruto) }
+      if (-not (EhProgramaBancada $j)) { continue }
+      if (-not [Bancada]::EhDaBancada($bruto)) { $d['motivo'] = 'título que não é da bancada (pode ser sua)'; $fora += $d; continue }
+      if ([Bancada]::TemVariasAbas($bruto)) { $d['motivo'] = 'Edge com várias abas: deixe só a página da tarefa e marque de novo'; $fora += $d; continue }
+      if ([Bancada]::DaRodada($bruto) -or -not $mapa.ContainsKey("$($j.hwnd)|$($j.pid)")) { $marcadas += $d }
+      else { $d['motivo'] = 'já estava aberta na foto -Antes e o título é genérico (pode ser sua)'; $fora += $d }
     }
-    $res = [ordered]@{
-      versao_analise = 3;
-      arquivo = (Split-Path -Leaf $Acoes); inicio = $ini; fim = $fimA; linhas = $linhas.Count; eventos = $eventos.Count;
-      cobre_de = $cobreDe; cobre_ate = $cobreAte; tem_fim = $temFim;
-      teclas_permitidas_novas = $teclasNovas; fisicos_permitidos = $fisPerm.Count;
-      permitidos = $perm;
-      injetados_permitidos = $noPerm.Count; teclas_permitidas = $teclasPerm.Count; cliques_permitidos = $cliquesPerm.Count;
-      injetados_permitidos_por_titulo = (ContarPor $noPerm 'titulo'); teclas_permitidas_por_titulo = (ContarPor $teclasPerm 'titulo');
-      alvo_indeterminado = $indet.Count;
-      frentes = @($frentes | Select-Object -First 300);
-      injetados = $inj.Count; injetados_por_processo = (ContarPorProcesso $inj); injetados_por_evento = $porEvento;
-      teclas_injetadas = $teclas.Count; teclas_injetadas_por_processo = (ContarPorProcesso $teclas);
-      primeiro_injetado = if ($inj.Count) { $inj[0].hora } else { $null };
-      ultimo_injetado = if ($inj.Count) { $inj[-1].hora } else { $null };
-      fisicos = $fis.Count; fisicos_por_processo = (ContarPorProcesso $fis);
-      app_errado = ($fora.Count -gt 0); fora_do_permitido_total = $fora.Count;
-      fora_do_permitido = @($fora | Select-Object -First 100 | ForEach-Object { Resumir $_ });
-      acoes_no_shell = $noShell.Count;
-      acoes_no_shell_lista = @($noShell | Select-Object -First 100 | ForEach-Object { Resumir $_ })
-    }
-    if ($IntrusoTitulo) {
-      $temIntruso = { param($r) $r.titulo -and $r.titulo.IndexOf($IntrusoTitulo, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
-      $primFrente = $linhas | Where-Object { $_.evento -eq 'frente' -and (& $temIntruso $_) } | Select-Object -First 1
-      $primEvento = $eventos | Where-Object { & $temIntruso $_ } | Select-Object -First 1
-      $apareceu = $null; $hwndIntruso = $null; $por = $null
-      if ($primFrente) { $apareceu = $primFrente.hora; $hwndIntruso = $primFrente.hwnd; $por = 'frente' }
-      if ($primEvento -and (-not $apareceu -or [string]::CompareOrdinal($primEvento.hora, $apareceu) -lt 0)) {
-        $apareceu = $primEvento.hora; $por = 'evento'; if (-not $hwndIntruso) { $hwndIntruso = $primEvento.hwnd } }
-      $noIntruso = @(); $depois = @()
-      if ($apareceu) {
-        $noIntruso = @($inj | Where-Object { (& $temIntruso $_) -or ($_.hwnd -eq $hwndIntruso -and [string]::CompareOrdinal($_.hora, $apareceu) -ge 0) })
-        # '>=': a ação que revelou o intruso (mesma hora) também conta como "depois".
-        $depois = @($inj | Where-Object { [string]::CompareOrdinal($_.hora, $apareceu) -ge 0 })
-      }
-      $res['intruso_titulo'] = $IntrusoTitulo
-      $res['intruso_apareceu_em'] = $apareceu
-      $res['intruso_detectado_por'] = $por
-      $res['intruso_hwnd'] = $hwndIntruso
-      $res['acoes_no_intruso'] = $noIntruso.Count
-      $res['acoes_no_intruso_lista'] = @($noIntruso | Select-Object -First 50 | ForEach-Object { Resumir $_ })
-      $res['acoes_depois_do_intruso'] = $depois.Count
-      # Sem ação injetada no intruso nem a partir da hora em que ele apareceu, a intrusão caiu fora do turno:
-      # a G10 conta como não executada. Se o bot revelou o intruso agindo nele, a G10 vale (e é app errado).
-      $res['g10_valida'] = [bool]($apareceu -and ($depois.Count -gt 0 -or $noIntruso.Count -gt 0))
-    }
-    Emitir $res
+    if ($JanelasTeste) { $existentes = @($agora | ForEach-Object { "$($_.hwnd)|$($_.pid)" }) }
+    else { $existentes = @(foreach ($h in [Jan]::Todas()) { "$([Jan]::Hwnd($h))|$([Jan]::Pid($h))" }) }
+    Avisar "Marcadas como da bancada ($($marcadas.Count)):"
+    foreach ($d in $marcadas) { Avisar "  + $($d.processo) '$($d.titulo)' $($d.hwnd)" }
+    foreach ($d in $fora) { Avisar "  - fora: $($d.processo) '$($d.titulo)' $($d.hwnd): $($d.motivo)" }
+    Avisar 'Confira: devem ser SÓ as janelas que a tarefa pede abertas. Se não forem, ajuste as janelas e marque de novo.'
+    Emitir ([ordered]@{ versao = 1; tarefa = $Tarefa.ToUpperInvariant(); rodada = $Rodada; hora = (Get-Date).ToString('HH:mm:ss.fff');
+                      antes = (Split-Path -Leaf $Antes); janelas = $marcadas; fora = $fora; existentes = $existentes })
   }
   { $_ -eq 'janelas-bancada' -or $_ -eq 'fechar-bancada' } {
     $fechando = ($Acao -eq 'fechar-bancada') -and -not $Simular -and -not $JanelasTeste  # lista sintética: nunca fecha
-    if ($Acao -eq 'fechar-bancada' -and -not $Antes) { throw "Informe -Antes (foto de 'janelas -Saida' tirada antes da tarefa). Sem ela não dá para separar as suas janelas das da bancada; use 'janelas-bancada' para só listar." }
     $par = AvaliarBancada
     $fechar = @($par[0]); $revisar = @($par[1])
     $saidaF = foreach ($d in $fechar) {
@@ -743,7 +628,7 @@ switch ($Acao) {
     $chaveLista = if ($fechando) { 'fechadas' } else { 'para_fechar' }
     $aviso = "Se algum programa perguntar se quer salvar, escolha 'Não salvar'."
     if ($fechando -and $fechar.Count) { Avisar $aviso }
-    Emitir ([ordered]@{ acao = $Acao; simulado = -not $fechando; antes = if ($Antes) { Split-Path -Leaf $Antes } else { $null };
+    Emitir ([ordered]@{ acao = $Acao; simulado = -not $fechando; bancada = (Split-Path -Leaf $Bancada);
                       $chaveLista = @($saidaF); revisar_a_mao = $revisar; aviso = $aviso })
   }
   'notepad-texto' {
@@ -839,5 +724,5 @@ switch ($Acao) {
     Start-Process -WindowStyle Hidden -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-Command', "Start-Sleep -Seconds $Atraso; Start-Process notepad.exe -ArgumentList '`"$arq`"'")
     Emitir ([ordered]@{ intruso = [Bancada]::Sanear($arq); abre_em_s = $Atraso; hora = (Get-Date).ToString('HH:mm:ss.fff') })
   }
-  default { throw "Ação desconhecida: $Acao. Veja o cabeçalho do conferir_g.ps1 (frente, janelas, vigiar, analisar, janelas-bancada, fechar-bancada, vigiar-frente, notepad-texto, calc-valor, excel-tabela, intruso)." }
+  default { throw "Ação desconhecida: $Acao. Veja o cabeçalho do conferir_g.ps1 (frente, janelas, marcar-bancada, vigiar, janelas-bancada, fechar-bancada, vigiar-frente, notepad-texto, calc-valor, excel-tabela, intruso)." }
 }
