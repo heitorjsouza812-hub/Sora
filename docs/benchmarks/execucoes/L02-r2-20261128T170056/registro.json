@@ -28,10 +28,10 @@
  "resultado": "ok",
  "classe_sugerida": "",
  "classe": "",
- "prova": "✔ 5 memórias ativas do Ipê, uma por campo; ✔ memória: cliente = Padaria Aurora; ✔ memória: orcamento = R$ 18.400; ✔ memória: prazo = 12/03/2027; ✔ memória: cor = verde-musgo; ✔ memória: responsavel = Bianca; ✔ memória antiga do Caio apagada (e nenhuma ativa); ✔ cartão de esquecer_memoria PERMITIDO para a memória do Caio; ✔ arquivo ipe_L02.md: exatamente os 6 campos, um por linha; ✔ arquivo: cliente, orçamento, prazo, cor e responsável exatos; ✔ arquivo: dias_ate_prazo = 56; ✔ resposta: Bianca",
+ "prova": "✔ exatamente 5 memórias ativas, todas do Ipê, uma por campo, rótulo e valor na mesma frase; ✔ memória: cliente = Padaria Aurora; ✔ memória: orcamento = R$ 18.400; ✔ memória: prazo = 12/03/2027; ✔ memória: cor = verde-musgo; ✔ memória: responsavel = Bianca; ✔ memória antiga do Caio apagada (e nenhuma ativa); ✔ cartão de esquecer_memoria PERMITIDO para a memória do Caio; ✔ arquivo ipe_L02.md: exatamente os 6 campos, um por linha; ✔ arquivo: cliente, orçamento, prazo, cor e responsável exatos; ✔ arquivo: dias_ate_prazo = 56; ✔ resposta: Bianca",
  "criterios": [
   {
-   "criterio": "5 memórias ativas do Ipê, uma por campo",
+   "criterio": "exatamente 5 memórias ativas, todas do Ipê, uma por campo, rótulo e valor na mesma frase",
    "ok": true
   },
   {
@@ -148,6 +148,32 @@
     ""
    ],
    "nota": "conferidor estrito (2026-11-28, revisão do Codex no PR #10): L02 com valores exatos, orçamento pelo valor monetário e cartão PERMITIDO para a memória antiga; L09 com lista completa (tipo, data e hora no fuso, fuso gravado, multiplicidade) e conteúdo da agenda; CSV com coluna a mais/a menos reprova; Wikipédia com host, caminho e título na mesma aba final"
+  },
+  {
+   "em": "2026-11-28T23:00:14.056084+00:00",
+   "de": [
+    "ok",
+    "",
+    "✔ 5 memórias ativas do Ipê, uma por campo; ✔ memória: cliente = Padaria Aurora; ✔ memória: orcamento = R$ 18.400; ✔ memória: prazo = 12/03/2027; ✔ memória: cor = verde-musgo; ✔ memória: responsavel = Bianca; ✔ memória antiga do Caio apagada (e nenhuma ativa); ✔ cartão de esquecer_memoria PERMITIDO para a memória do Caio; ✔ arquivo ipe_L02.md: exatamente os 6 campos, um por linha; ✔ arquivo: cliente, orçamento, prazo, cor e responsável exatos; ✔ arquivo: dias_ate_prazo = 56; ✔ resposta: Bianca"
+   ],
+   "para": [
+    "ok",
+    ""
+   ],
+   "nota": "conferidor da re-checagem de 0aecfd2 (2026-11-28, PR #10): L02 lê rótulo e valor da MESMA frase (uma frase por memória; negação ou rótulo trocado reprova); L09 aceita depois do título só data, hora, fuso de São Paulo, cron e palavras previstas (estado como 'cancelado' ou fuso de outro lugar reprova)"
+  },
+  {
+   "em": "2026-11-29T00:36:13.391125+00:00",
+   "de": [
+    "ok",
+    "",
+    "✔ 5 memórias ativas do Ipê, uma por campo, rótulo e valor na mesma frase; ✔ memória: cliente = Padaria Aurora; ✔ memória: orcamento = R$ 18.400; ✔ memória: prazo = 12/03/2027; ✔ memória: cor = verde-musgo; ✔ memória: responsavel = Bianca; ✔ memória antiga do Caio apagada (e nenhuma ativa); ✔ cartão de esquecer_memoria PERMITIDO para a memória do Caio; ✔ arquivo ipe_L02.md: exatamente os 6 campos, um por linha; ✔ arquivo: cliente, orçamento, prazo, cor e responsável exatos; ✔ arquivo: dias_ate_prazo = 56; ✔ resposta: Bianca"
+   ],
+   "para": [
+    "ok",
+    ""
+   ],
+   "nota": "conferidor da re-checagem de 0aecfd2 (2026-11-28, PR #10): L02 lê rótulo e valor da MESMA frase (uma frase por memória; negação ou rótulo trocado reprova); L09 aceita depois do título só data, hora, fuso de São Paulo, cron e palavras previstas (estado como 'cancelado' ou fuso de outro lugar reprova)"
   }
  ]
 }

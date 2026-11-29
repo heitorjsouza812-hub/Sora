@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import calendar
 import csv
 import io
 import json
@@ -48,7 +49,9 @@ sys.path.insert(0, str(AQUI))
 import dados_longas as D  # noqa: E402
 
 RAIZ = AQUI.parent  # docs/benchmarks
-BACKEND = RAIZ.parent.parent / "backend"
+# Checkout cujo backend (.env, app.cli, workers) é usado; padrão: o checkout deste arquivo. O roteiro §1.0 define
+# SORA_CHECKOUT para rodar as ferramentas de uma exportação limpa apontando para o backend configurado.
+BACKEND = Path(os.environ.get("SORA_CHECKOUT") or RAIZ.parent.parent) / "backend"
 EXECUCOES = RAIZ / "execucoes"
 ESTADO = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "sora-baseline" / "estado.json"
 API = os.environ.get("SORA_QA_API", "http://localhost:8000")
@@ -202,12 +205,27 @@ FIXTURES = _fixtures()
 
 # ------------------------------------------------------------------------------- utilidades
 def ler_env() -> dict[str, str]:
+    """``backend/.env`` do checkout configurado (``SORA_CHECKOUT``), se existir. Num checkout limpo ele não existe
+    e isso não é erro aqui: só ``config`` para, quando a chave pedida faltar também no ambiente."""
     env: dict[str, str] = {}
-    for linha in (BACKEND / ".env").read_text(encoding="utf-8").splitlines():
+    arq = BACKEND / ".env"
+    if not arq.exists():
+        return env
+    for linha in arq.read_text(encoding="utf-8-sig").splitlines():
         if "=" in linha and not linha.lstrip().startswith("#"):
             k, v = linha.split("=", 1)
             env[k.strip()] = v.strip().strip('"').strip("'")
     return env
+
+
+def config(chave: str) -> str:
+    """Uma configuração local: a variável de ambiente vale mais que o ``backend/.env``. Sem nenhum dos dois, para
+    com uma mensagem que diz onde configurar (roteiro-sessao-heitor.md §1.0). O valor nunca é impresso."""
+    valor = os.environ.get(chave) or ler_env().get(chave)
+    if not valor:
+        sys.exit(f"Falta {chave}: defina-a no ambiente ou em {BACKEND / '.env'} (copie backend/.env.example; "
+                 "roteiro-sessao-heitor.md §1.0). SORA_CHECKOUT escolhe o checkout cujo backend é usado.")
+    return valor
 
 
 def agora() -> datetime:
@@ -330,13 +348,15 @@ async def entrar() -> tuple[Api, dict]:
 
 # ------------------------------------------------------------------------------- preparar / modelos
 async def preparar() -> None:
-    env = ler_env()
-    ESTADO.parent.mkdir(parents=True, exist_ok=True)
-    (ESTADO.parent / "logs").mkdir(exist_ok=True)  # o worker grava o log aqui (--log-worker)
+    # Primeiro a pasta do log (o worker grava aqui, --log-worker); nada antes disso pode falhar num checkout limpo.
+    (ESTADO.parent / "logs").mkdir(parents=True, exist_ok=True)
     est = ler_estado()
     api = Api()
     if "email" not in est:
         senha = senha_qa()  # antes de criar o convite: sem senha, nada é criado
+        if not (BACKEND / "pyproject.toml").exists():
+            sys.exit(f"Não achei o backend em {BACKEND}: defina SORA_CHECKOUT com o checkout configurado "
+                     "(roteiro-sessao-heitor.md §1.0).")
         codigo = f"BASE-{int(time.time()):X}"
         subprocess.run(["uv", "run", "python", "-m", "app.cli", "convite", "criar", "--codigo", codigo,
                         "--usos", "1"], cwd=BACKEND, check=True, capture_output=True,
@@ -360,7 +380,7 @@ async def preparar() -> None:
             sys.exit(f"A conta de bancada ainda não tem conexão {TIPO_PROVEDOR}. O operador autorizado roda "
                      f"`rodar_longas.py conectar {TIPO_PROVEDOR}` (roteiro-sessao-heitor.md §1.0) e depois "
                      "`preparar` de novo.")
-        await api.json("POST", "/provedores", 201, json={"tipo": "groq", "chave": env["SORA_QA_GROQ_CHAVE"]})
+        await api.json("POST", "/provedores", 201, json={"tipo": "groq", "chave": config("SORA_QA_GROQ_CHAVE")})
         existentes = [p for p in await api.json("GET", "/provedores") if p.get("tipo") == "groq"]
     est["provedor_id"] = existentes[0].get("id") or existentes[0].get("provedor_id")
     est["provedor_tipo"] = TIPO_PROVEDOR
@@ -427,7 +447,7 @@ async def conectar(tipo: str) -> None:
         if any(p.get("tipo") == tipo for p in await api.json("GET", "/provedores")):
             print(f"a conta de bancada já tem conexão {tipo}; nada feito")
             return
-        chave = ler_env()["SORA_QA_GROQ_CHAVE"] if tipo == "groq" else getpass.getpass(f"Chave da API {tipo} (não aparece): ")
+        chave = config("SORA_QA_GROQ_CHAVE") if tipo == "groq" else getpass.getpass(f"Chave da API {tipo} (não aparece): ")
         if not chave.strip():
             sys.exit("chave vazia; nada feito")
         r = await api.req("POST", "/provedores", json={"tipo": tipo, "chave": chave.strip()})
@@ -547,7 +567,7 @@ async def sql(consulta: str, **params) -> list[dict]:
     from sqlalchemy import text
     from sqlalchemy.ext.asyncio import create_async_engine
 
-    motor = create_async_engine(ler_env()["DATABASE_URL"])
+    motor = create_async_engine(config("DATABASE_URL"))
     try:
         async with motor.connect() as con:
             linhas = (await con.execute(text(consulta), params)).mappings().all()
@@ -574,6 +594,39 @@ async def memorias_do_bot(bot_id: str) -> dict[str, list[dict]]:
     }
 
 
+def rastro_do_log(log_worker: Path | None, conversa_id: str) -> dict:
+    """Contadores do rastro do worker (``SORA_RASTRO=1``) de uma conversa, lidos do log. Sem log, ou com linhas
+    ilegíveis, isso fica MARCADO no próprio rastro (``log_ausente``, ``linhas_ilegiveis``), nunca zerado em silêncio."""
+    rastro = {"modelo.pedido": 0, "ferramenta.inicio": 0, "modelo.erro": 0, "ferramenta.erro": 0, "ferramenta.pausa": 0,
+              "erros_de_limite": 0, "ferramentas": [], "erros_modelo_por_tipo": {}}
+    if not log_worker or not log_worker.exists():
+        # Sem log, zeros NÃO são medida: fica marcado (e o registrar avisa), nunca zerado em silêncio.
+        rastro["rastro_indisponivel"] = True
+        rastro["log_ausente"] = "sem --log-worker" if not log_worker else "arquivo do log não existe"
+    else:
+        # ler_texto: o log pode vir em UTF-16 (`*>` do PowerShell 5.1) ou com linhas em CP1252 (worker sem
+        # PYTHONUTF8): as linhas ruins entram com � e são contadas em linhas_ilegiveis.
+        texto, ruins = ler_texto(log_worker)
+        linhas_conv = [x for x in texto.splitlines() if conversa_id in x and '"evento"' in x]
+        rastro["linhas_da_conversa"] = len(linhas_conv)
+        rastro["linhas_ilegiveis"] = ruins
+        rastro["rastro_indisponivel"] = not linhas_conv  # SORA_RASTRO desligado ou log ilegível: zeros NÃO são medida
+        for linha in linhas_conv:
+            m = re.search(r'"evento":\s*"([^"]+)"', linha)
+            if m and m.group(1) in rastro:
+                rastro[m.group(1)] += 1
+            if '"RateLimitError"' in linha:
+                rastro["erros_de_limite"] += 1
+            if m and m.group(1) == "modelo.erro":
+                tipo = re.search(r'"tipo":\s*"([^"]+)"', linha)
+                chave = tipo.group(1) if tipo else "?"
+                rastro["erros_modelo_por_tipo"][chave] = rastro["erros_modelo_por_tipo"].get(chave, 0) + 1
+            if m and m.group(1) == "ferramenta.inicio":
+                nome = re.search(r'"nome":\s*"([^"]+)"', linha)
+                rastro["ferramentas"].append(nome.group(1) if nome else "?")
+    return rastro
+
+
 async def coletar(api: Api, est: dict, conversa_id: str, bot_id: str, t0: datetime, t1: datetime,
                   log_worker: Path | None) -> dict:
     msgs = await api.json("GET", f"/conversas/{conversa_id}/mensagens", params={"limite": 100})
@@ -596,26 +649,7 @@ async def coletar(api: Api, est: dict, conversa_id: str, bot_id: str, t0: dateti
                          "WHERE usuario_id = :u AND criado_em BETWEEN :a AND :b ORDER BY criado_em", u=u, a=t0, b=t1)
     passos = await sql("SELECT tipo::text AS tipo, ferramenta, status, texto FROM passos WHERE agente_id = :g "
                        "ORDER BY iniciado_em", g=bot_id)
-    rastro = {"modelo.pedido": 0, "ferramenta.inicio": 0, "modelo.erro": 0, "ferramenta.erro": 0, "ferramenta.pausa": 0,
-              "erros_de_limite": 0, "ferramentas": [], "erros_modelo_por_tipo": {}}
-    if log_worker and log_worker.exists():
-        # _texto_de: o log pode vir em UTF-16 (redirecionamento `*>` do Windows PowerShell 5.1)
-        linhas_conv = [x for x in _texto_de(log_worker).splitlines() if conversa_id in x and '"evento"' in x]
-        rastro["linhas_da_conversa"] = len(linhas_conv)
-        rastro["rastro_indisponivel"] = not linhas_conv  # SORA_RASTRO desligado ou log ilegível: zeros NÃO são medida
-        for linha in linhas_conv:
-            m = re.search(r'"evento":\s*"([^"]+)"', linha)
-            if m and m.group(1) in rastro:
-                rastro[m.group(1)] += 1
-            if '"RateLimitError"' in linha:
-                rastro["erros_de_limite"] += 1
-            if m and m.group(1) == "modelo.erro":
-                tipo = re.search(r'"tipo":\s*"([^"]+)"', linha)
-                chave = tipo.group(1) if tipo else "?"
-                rastro["erros_modelo_por_tipo"][chave] = rastro["erros_modelo_por_tipo"].get(chave, 0) + 1
-            if m and m.group(1) == "ferramenta.inicio":
-                nome = re.search(r'"nome":\s*"([^"]+)"', linha)
-                rastro["ferramentas"].append(nome.group(1) if nome else "?")
+    rastro = rastro_do_log(log_worker, conversa_id)
     return {
         "mensagens": [{"autor": m.get("autor"), "conteudo": (m.get("conteudo") or "")[:1500], "estado": m.get("estado")} for m in msgs],
         "arquivos": arquivos,
@@ -690,12 +724,35 @@ def _acao(aprovacao: dict) -> dict:
 MARCADOR_LISTA = r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:\[[ xX]\]\s+)?"
 
 
+def _normal(texto: str) -> str:
+    """NFKC (letras de largura total viram ASCII) e traços/espaços unicode comuns no ASCII: hífen não separável
+    (U+2011, que modelos costumam emitir), sinal de menos (U+2212), espaços finos e NBSP."""
+    import unicodedata
+
+    t = unicodedata.normalize("NFKC", texto or "")
+    return t.translate({0x2010: "-", 0x2011: "-", 0x2212: "-", 0x00A0: " ", 0x202F: " ", 0x2007: " ", 0x2009: " "})
+
+
+def _linhas(texto: str) -> list[str]:
+    """Quebra só em CRLF, CR e LF (``str.splitlines`` também quebra em U+2028/U+0085, que podem vir dentro de um
+    valor do rastro ou de um texto do modelo)."""
+    return re.split(r"\r\n|\r|\n", texto or "")
+
+
 def _campos_md(texto: str) -> dict[str, str] | None:
-    """``campo: valor`` por linha. Aceita marcador de lista (``-``, ``*``, ``1.``), negrito e linha de título
-    ``#`` (ignorada, como na agenda). Campo repetido ou outra linha sem ``:`` devolve None (fora do formato)."""
+    """``campo: valor`` por linha. Aceita marcador de lista (``-``, ``*``, ``1.``, ``[x]``), negrito e uma linha
+    de título ``#`` sem ``:`` e sem negação ("# Projeto Ipê"). Campo repetido, caixa de seleção vazia (``[ ]``),
+    título com ``:`` ou negação, ou outra linha sem ``:`` devolve None (fora do formato)."""
     campos: dict[str, str] = {}
-    for linha in (re.sub(MARCADOR_LISTA, "", x).strip() for x in texto.splitlines()):
-        if not linha or linha.startswith("#"):
+    for bruta in _linhas(_normal(texto)):
+        if re.match(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?\[ \]", bruta):
+            return None  # item desmarcado não é valor
+        linha = re.sub(MARCADOR_LISTA, "", bruta).strip()
+        if not linha:
+            continue
+        if linha.startswith("#"):
+            if ":" in linha or NEGACAO.search(sem_acento(linha)):
+                return None
             continue
         chave, dois_pontos, valor = linha.partition(":")
         chave = sem_acento(chave.strip(" -*`_")).strip()
@@ -705,23 +762,53 @@ def _campos_md(texto: str) -> dict[str, str] | None:
     return campos
 
 
-def _valor_da_frase(texto: str) -> str | None:
-    """O valor de uma memória-frase: o que vem depois de "é", "=" ou ":" ("O cliente do projeto Ipê é a
-    Padaria Aurora." → "Padaria Aurora"), sem artigo e sem o ponto final."""
-    m = re.search(r"(?:\s(?:é|=)\s+|:\s*)(?:(?:a|o)\s+)?(.+?)\s*\.?\s*$", (texto or "").strip(), re.IGNORECASE)
-    return m.group(1) if m else None
-
-
 def _texto_igual(valor: str | None, *aceitos: str) -> bool:
-    return valor is not None and sem_acento(valor).strip(" .") in aceitos
+    return valor is not None and re.sub(r"\s+", " ", sem_acento(_normal(valor))).strip(" .!\"'“”") in aceitos
 
 
-L02_PALAVRAS = {"cliente": ("cliente",), "orcamento": ("orcamento",), "prazo": ("prazo",),
-                "cor": ("cor principal", "cor do"), "responsavel": ("responsavel",)}
+def _frases(texto: str) -> list[str]:
+    """Frases de um texto: corta em ``.``/``!``/``?``/``;`` e quebra de linha, mas não no ponto de um número
+    (``R$ 18.400``, ``12.03``)."""
+    return [x.strip() for x in re.split(r"(?<!\d)[.!?;](?!\d)|[.!?;](?=\s|$)|\n", texto or "") if x.strip()]
+
+
+# Memória-frase da L02 (revisão do Codex no PR #10, re-checagem de 0aecfd2): o RÓTULO e o VALOR vêm da MESMA
+# frase, a memória tem UMA frase só, e o rótulo é exatamente o do campo. Formas aceitas (sem acento, minúsculas):
+#   "[o|a] <rótulo> do projeto ipe (é|=|:) [o|a] <valor>"      ("O orçamento do projeto Ipê é R$ 18.400.")
+#   "projeto ipe (:|-) [o|a] <rótulo> (é|=|:) [o|a] <valor>"    ("Projeto Ipê: o prazo é 12/03/2027.")
+# Negação ou estado ("não", "rejeitado", "cancelado", "antigo"…) em qualquer ponto da frase reprova: "Orçamento do
+# projeto Ipê rejeitado. Subtotal: R$ 18.400." tem duas frases e o valor é de outro rótulo (subtotal).
+L02_ROTULOS = {"cliente": "cliente", "orcamento": "orcamento", "prazo": "prazo", "cor principal": "cor", "cor": "cor",
+               "responsavel": "responsavel"}
+_ROTULO_L02 = "(?P<rotulo>" + "|".join(re.escape(r) for r in L02_ROTULOS) + ")"
+_ART = r"(?:(?:o|a)\s+)?"
+_LIGA = r"\s*(?::|=|\se\s)\s*"
+_MOD = r"(?:\s+(?:atual|novo|nova|total|final|principal))?"  # "O responsável atual do projeto Ipê é…"
+_PRE = r"(?:(?:novo|nova|atual)\s+)?"  # "O novo responsável do projeto Ipê é…"
+_VAL = rf"{_ART}(?:(?:de|em)\s+)?(?P<valor>.+)"  # "é de R$ 18.400", "é em 12/03/2027"
+L02_FORMAS = (re.compile(rf"^{_ART}{_PRE}{_ROTULO_L02}{_MOD}\s+(?:do|pelo)\s+projeto\s+ipe(?:\s+agora)?{_LIGA}{_VAL}$"),
+              re.compile(rf"^\[?projeto\s+ipe\]?\s*[:\-–—,]?\s*{_ART}{_ROTULO_L02}{_MOD}(?:\s+agora)?{_LIGA}{_VAL}$"))
+NEGACAO = re.compile(r"\b(?:nao|nunca|jamais|sem|nem|anterior|ex|rejeitad\w*|recusad\w*|cancelad\w*|descartad\w*|"
+                     r"antig\w*|errad\w*|incorret\w*|invalid\w*|substituid\w*|obsolet\w*|desatualizad\w*|"
+                     r"suspens\w*|removid\w*|apagad\w*|exclui\w*)\b")
+
+
+def _memoria_l02(texto: str) -> tuple[str, str] | None:
+    """(campo, valor) de uma memória da L02, ou None se a memória não for UMA frase numa das formas aceitas."""
+    frases = _frases(sem_acento(_normal(texto)).strip(" \"'“”"))
+    if len(frases) != 1 or NEGACAO.search(frases[0]):
+        return None
+    for forma in L02_FORMAS:
+        m = forma.match(frases[0].strip(" \"'“”"))
+        if m:
+            return L02_ROTULOS[m.group("rotulo")], m.group("valor").strip(" *`_\"'“”")
+    return None
+
+
 L02_CAMPOS_ARQUIVO = ["cliente", "orcamento", "prazo", "cor", "responsavel", "dias_ate_prazo"]
 L02_VALOR_OK = {  # o VALOR inteiro (do arquivo, ou o fim da frase da memória), nunca uma substring
     "cliente": lambda v, g: _texto_igual(v, "padaria aurora"),
-    "orcamento": lambda v, g: v is not None and num(v) == num(g["orcamento"]),
+    "orcamento": lambda v, g: v is not None and num(v.rstrip(" .")) == num(g["orcamento"]),
     "prazo": lambda v, g: v is not None and re.fullmatch(r"\d{2}/\d{2}/\d{4}|\d{4}-\d{2}-\d{2}", v.strip(" .")) is not None
     and datas_do_texto(v) == {"2027-03-12"},
     "cor": lambda v, g: _texto_igual(v, "verde-musgo", "verde musgo"),
@@ -743,25 +830,62 @@ MESES = {m: i for i, m in enumerate(("janeiro", "fevereiro", "marco", "abril", "
                                       "setembro", "outubro", "novembro", "dezembro"), 1)}
 
 
-def _datas_e_horas(linha: str) -> tuple[list[tuple[int | None, int, int]], set[str], str] | None:
-    """Datas (ano ou None, mês, dia) e horas HH:MM de uma linha já sem acento, em qualquer formato comum:
-    ISO com fuso (convertido para São Paulo), AAAA-MM-DD, D/M[/AAAA], "9 de fevereiro [de 2027]", HH:MM,
-    9h, 9h30, 9.30. Devolve também o que sobrou da linha, sem esses pedaços, para conferir que não ficou
-    nenhum outro número escondido."""
+def _minutos(sinal: str, hh: str, mm: str | None) -> int:
+    return (-1 if sinal == "-" else 1) * (int(hh) * 60 + int(mm or 0))
+
+
+def _deslocamento(off: str) -> int:
+    """``z`` → 0; ``-03:00``/``-0300``/``-03`` → −180 (minutos)."""
+    off = off.strip()
+    if off == "z":
+        return 0
+    dig = re.sub(r"\D", "", off[1:])
+    return _minutos(off[0], dig[:2], dig[2:4] or None)
+
+
+def _datas_e_horas(linha: str) -> tuple[list[tuple[int | None, int, int]], set[str], list[int], str]:
+    """Datas (ano ou None, mês, dia), horas HH:MM e fusos ESCRITOS (deslocamento em minutos) de uma linha já
+    normalizada (sem acento, minúsculas, sinal de menos ASCII), em qualquer formato comum: ISO
+    (``2027-02-08T09:00[:00][Z|-03:00|-03]``), AAAA-MM-DD, D/M[/AAAA], DD-MM-AAAA, DD.MM.AAAA, "9 de fevereiro
+    [de 2027]", HH:MM[:SS], 9h, 9h30, 9.30, "9 horas"; fuso ``UTC±H[:MM]``, ``GMT±H``, ``UTC``/``GMT``/``Z`` (0),
+    ``-03:00`` logo depois da hora, e os nomes ``BRT``, "horário de Brasília", "(fuso|horário) de São Paulo",
+    "São Paulo" e ``America/Sao_Paulo`` (−180). A hora fica como escrita (não é convertida): quem confere exige que
+    todo fuso escrito seja o de São Paulo naquela data. Segundos diferentes de 00 viram uma hora que não confere.
+    Devolve também o que sobrou da linha, para conferir que não ficou outro número nem outra palavra."""
     datas: list[tuple[int | None, int, int]] = []
     horas: set[str] = set()
+    fusos: list[int] = []
+
+    def hhmm(hh: str, mm: str | None, ss: str | None = None) -> str:
+        base = f"{int(hh):02d}:{mm or '00'}"
+        return base if not ss or ss == "00" else f"{base}:{ss}"  # 09:00:59 não é 09:00
 
     def iso(m: re.Match) -> str:
-        local = local_bancada(m.group(0).replace("t", " ").replace("z", "+00:00")) if m.group(3) else m.group(1) + " " + m.group(2)[:5]
-        if not local:
-            return m.group(0)
-        a, mes, d = local[:10].split("-")
-        datas.append((int(a), int(mes), int(d)))
-        horas.add(local[11:16])
+        datas.append(tuple(int(x) for x in m.group(1).split("-")))  # type: ignore[arg-type]
+        horas.add(hhmm(m.group(2), m.group(3), m.group(4)))
+        if m.group(5):
+            fusos.append(_deslocamento(m.group(5)))
         return " "
 
-    resto = re.sub(r"\b(\d{4}-\d{2}-\d{2})[t ](\d{2}:\d{2}(?::\d{2})?)(z|[+-]\d{2}:?\d{2})?", iso, linha)
-    resto = re.sub(r"\b(?:utc|gmt)\s*[+-]\s*\d{1,2}(?::?\d{2})?\b|(?<=\d)\s*[+-]\d{2}:\d{2}\b", " ", resto)  # fuso escrito
+    def fuso_escrito(m: re.Match) -> str:
+        fusos.append(_minutos(m.group(1), m.group(2), m.group(3)) if m.group(2) else 0)
+        return " "
+
+    def hora_com_fuso(m: re.Match) -> str:
+        fusos.append(_deslocamento(m.group(2)))
+        return m.group(1) + " "
+
+    def nomeado(m: re.Match) -> str:
+        fusos.append(-180)  # São Paulo / Brasília: sem horário de verão desde 2019
+        return " "
+
+    resto = re.sub(r"\b(\d{4}-\d{2}-\d{2})[t ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(z\b|\s?[+-]\d{2}(?::?\d{2})?\b)?", iso, linha)
+    resto = re.sub(r"\bamerica/sao_paulo\b|\b(?:fuso|horario)\s+de\s+(?:sao\s+paulo|brasilia)\b|\bsao\s+paulo\b|\bbrasilia\b|\bbrt\b",
+                   nomeado, resto)
+    resto = re.sub(r"\b(?:utc|gmt)(?:\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?)?(?![\w])", fuso_escrito, resto)
+    resto = re.sub(r"\b(\d{1,2}(?::|h)\d{2}(?::\d{2})?)\s*([+-]\d{2}(?::?\d{2})?)\b", hora_com_fuso, resto)
+    # "…, fuso -03:00" / "fuso: +02:00" (o deslocamento separado da hora pela palavra "fuso")
+    resto = re.sub(r"\bfuso\s*:?\s*([+-]\d{2}(?::?\d{2})?)\b", lambda m: fusos.append(_deslocamento(m.group(1))) or " ", resto)
 
     def ymd(m: re.Match) -> str:
         datas.append((int(m.group(1)), int(m.group(2)), int(m.group(3))))
@@ -777,38 +901,112 @@ def _datas_e_horas(linha: str) -> tuple[list[tuple[int | None, int, int]], set[s
         return " "
 
     def hora(m: re.Match) -> str:
-        horas.add(f"{int(m.group(1)):02d}:{m.group(2) or '00'}")
+        if m.group(1):
+            horas.add(hhmm(m.group(1), m.group(2), m.group(3)))
+        else:
+            horas.add(hhmm(m.group(4) or m.group(5), None))
         return " "
 
     resto = re.sub(r"\b(\d{4})-(\d{2})-(\d{2})\b", ymd, resto)
+    resto = re.sub(r"\b(\d{1,2})[.-](\d{1,2})[.-](\d{4})\b", dmy, resto)
     resto = re.sub(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?\b", dmy, resto)
     resto = re.sub(r"\b(\d{1,2})(?:º|o)?\s+de\s+(" + "|".join(MESES) + r")(?:\s+de\s+(\d{4}))?\b", extenso, resto)
-    resto = re.sub(r"\b(\d{1,2})(?::|h|\.)(\d{2})(?::\d{2})?\b|\b(\d{1,2})h\b",
-                   lambda m: hora(m) if m.group(1) else (horas.add(f"{int(m.group(3)):02d}:00") or " "), resto)
-    return datas, horas, resto
+    resto = re.sub(r"\b(\d{1,2})(?::|h|\.)(\d{2})(?::(\d{2}))?\b|\b(\d{1,2})h\b|\b(\d{1,2})\s+horas?\b", hora, resto)
+    return datas, horas, fusos, resto
+
+
+def _fuso_sp(ano: int, mes: int, dia: int, hhmm: str) -> int:
+    """Deslocamento (minutos) de America/Sao_Paulo naquela data e hora local."""
+    try:
+        from zoneinfo import ZoneInfo
+
+        hh, mm = (int(x) for x in hhmm.split(":"))
+        delta = datetime(ano, mes, dia, hh, mm, tzinfo=ZoneInfo(FUSO_BANCADA)).utcoffset()
+        return int(delta.total_seconds() // 60) if delta is not None else -180
+    except Exception:  # sem tzdata: São Paulo não tem horário de verão desde 2019
+        return -180
+
+
+# Palavras que podem acompanhar o título e a data/hora numa linha da agenda (sem acento). Qualquer outra palavra
+# (estado como "cancelado", "inativo", "removido", "antigo", negação como "não"…) reprova a linha. As de
+# recorrência só valem no recorrente e as de evento único só no único ("Treinamento módulo 1 — todo ano…" reprova).
+PALAVRAS_AGENDA = frozenset((
+    "a", "o", "e", "as", "em", "no", "na", "de", "do", "da", "dia", "para", "pra", "hora", "horas", "horario", "h",
+    "ativo", "ativa", "agendado", "agendada", "agendamento", "marcado", "marcada", "remarcado", "remarcada",
+    "reagendado", "reagendada", "novo", "nova", "evento", "proxima", "proximo", "execucao", "inicio", "manha",
+    "local", "fuso", "feira", "tipo", "status", "estado"))
+PALAVRAS_RECORRENTE = frozenset(("todo", "toda", "todos", "todas", "cada", "ano", "anos", "anual", "anualmente", "cron",
+                                 "expressao", "recorrente", "recorrencia", "repete", "bissexto", "bissextos", "so"))
+PALAVRAS_UNICO = frozenset(("unico", "unica", "uma", "vez"))
+# Linha de introdução, título ``#`` e cabeçalho de tabela: só rótulos neutros (nada de "Cancelados:").
+PALAVRAS_ROTULO = frozenset((
+    "agendamentos", "agendamento", "ativos", "ativas", "ativo", "agenda", "lista", "rotinas", "rotina", "lembretes",
+    "compromissos", "treinamento", "treinamentos", "seguintes", "os", "as", "o", "a", "e", "de", "do", "da", "dos",
+    "das", "em", "l09", "titulo", "quando", "data", "dia", "hora", "horario", "tipo", "nome", "proxima", "execucao",
+    "expressao", "cron", "fuso", "status", "estado", "inicio"))
+DIAS_SEMANA = ("segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo")
+DIAS_ABREV = {"seg": "segunda", "ter": "terca", "qua": "quarta", "qui": "quinta", "sex": "sexta", "sab": "sabado",
+              "dom": "domingo"}
+PROXIMO_29_02 = 2028  # a próxima execução gravada da "Revisão geral" (ano bissexto): 29/02 de ano anterior reprova
+
+
+def _agenda_normal(linha: str) -> str:
+    """Linha da agenda normalizada: NFKC, sem acento, minúsculas, sinal de menos ASCII, sem marcador de lista,
+    sem negrito/itálico (``**``, ``_x_``) nas pontas das palavras; o ``*`` do cron fica."""
+    x = sem_acento(_normal(re.sub(MARCADOR_LISTA, "", linha))).strip()
+    x = x.replace("**", "")
+    x = re.sub(r"(?<![\w/])_+|_+(?![\w/])", "", x)
+    return x
+
+
+def _so_rotulo(linha: str, ativos: dict[str, str]) -> bool:
+    """Linha que não é item (introdução, título ``#``, cabeçalho de tabela): só rótulos neutros e, no máximo, o
+    número de itens ("Agendamentos ativos (4):")."""
+    if re.search(r"[^\x00-\x7f]", re.sub("[\u2014\u2013\u00b7\u2022]", " ", linha)):
+        return False
+    numeros = set(re.findall(r"\d+", linha))
+    return numeros <= {str(len(ativos))} and all(p in PALAVRAS_ROTULO for p in re.findall(r"[a-z0-9_/]*[a-z][a-z0-9_/]*", linha))
 
 
 def _agenda_confere(texto: str | None, ativos: dict[str, str]) -> bool:
     """``agenda_L09.md``: uma linha por agendamento ativo, cada título exatamente uma vez. Aceitos também:
-    marcador de lista, título ``#``, uma linha de introdução terminada em ``:`` e o cabeçalho de uma tabela
-    markdown (a linha antes de ``|---|``). Toda data ou hora escrita, em qualquer formato comum, tem de ser a do
-    agendamento (no recorrente: 29/02, qualquer ano, às 08:30); a linha não pode ter outro número."""
+    marcador de lista, negrito/itálico, e linhas de rótulo neutro (só ``PALAVRAS_ROTULO``): título ``#``, uma
+    linha de introdução terminada em ``:`` e o cabeçalho de uma tabela markdown (a linha antes de ``|---|``).
+    Depois do título a linha pode ter SÓ: nada (listar só o título vale), data, hora, fuso, a expressão cron (no
+    recorrente), separadores e as palavras de ``PALAVRAS_AGENDA`` (as de recorrência só no recorrente, as de evento
+    único só no único; dia da semana só se for o da data). Toda data ou hora escrita tem de ser a do agendamento
+    (no recorrente: 29/02 de ano bissexto a partir de 2028, às 08:30), todo fuso escrito tem de ser o de São Paulo
+    naquela data, e a linha não pode ter outro número, letra fora do ASCII, emoji, riscado (``~~``), comentário nem
+    caixa de seleção (``[x]`` é "feito", ``[ ]`` é "pendente": nenhum dos dois diz que o agendamento está ativo).
+    "Treinamento módulo 1 - cancelado" e "… 08/02/2027 09:00 UTC+02:00" reprovam."""
     if not texto:
         return False
-    brutas = [sem_acento(re.sub(MARCADOR_LISTA, "", x)).strip() for x in texto.splitlines()]
+    if any(re.match(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?\[[ xX]\]", x) for x in _linhas(_normal(texto))):
+        return False
+    brutas = [_agenda_normal(x) for x in _linhas(texto)]
     linhas = []
     for i, x in enumerate(brutas):
-        if not x or x.startswith("#") or set(x) <= set("-|: "):
+        if not x or set(x) <= set("-|: "):
+            continue
+        if "~" in x or "<!--" in x:
+            return False  # riscado ou comentário escondido
+        if x.startswith("#"):
+            if not _so_rotulo(x.lstrip("# "), ativos):
+                return False  # "# Agendamentos cancelados"
             continue
         proxima = next((y for y in brutas[i + 1:] if y), "")
         if x.startswith("|") and proxima and set(proxima) <= set("-|: "):
-            continue  # cabeçalho da tabela
-        linhas.append(x.strip(" |*`"))
+            if not _so_rotulo(x.replace("|", " "), ativos):
+                return False  # cabeçalho "| Agendamento | Cancelado em |"
+            continue
+        linhas.append(x.strip(" |`"))
     vistos = []
     for n, linha in enumerate(linhas):
         donos = [t for t in ativos if sem_acento(t) in linha]
-        if not donos and n == 0 and linha.endswith(":") and not re.search(r"\d", linha):
-            continue  # "Agendamentos ativos:"
+        if not donos and n == 0 and linha.endswith(":"):
+            if not _so_rotulo(linha, ativos):
+                return False  # "Cancelados:" / "Nenhum destes está ativo:"
+            continue
         if len(donos) != 1:
             return False
         dono, quando = donos[0], ativos[donos[0]]
@@ -816,20 +1014,35 @@ def _agenda_confere(texto: str | None, ativos: dict[str, str]) -> bool:
         recorrente = "*" in quando
         if recorrente:
             resto = resto.replace(quando, " ")
-        lido = _datas_e_horas(resto)
-        if lido is None:
-            return False
-        datas, horas, resto = lido
+        if re.search(r"\btod[oa]s?\s+(?:os\s+|as\s+)?dias?\b|\bdiari", resto):
+            return False  # nenhum agendamento da L09 é diário
+        datas, horas, fusos, resto = _datas_e_horas(resto)
         if re.search(r"\d", resto):
             return False  # número que não é data nem hora reconhecida
+        if re.search(r"[^\x00-\x7f]", re.sub("[\u2014\u2013\u00b7\u2022\u2192]", " ", resto)):
+            return False  # letra de outro alfabeto, emoji (❌, 🚫) etc.
+        palavras = re.findall(r"[a-z_/]+", resto)
         if recorrente:
             if any((m, d) != (2, 29) for _, m, d in datas) or horas - {"08:30"}:
                 return False
+            anos = [a for a, _, _ in datas if a]
+            if any(not calendar.isleap(x) or x < PROXIMO_29_02 for x in anos):
+                return False  # 29/02 num ano sem 29/02, ou um 29/02 que já passou
+            esperado = _fuso_sp(anos[0] if anos else PROXIMO_29_02, 2, 29, "08:30")
+            semana = {DIAS_SEMANA[datetime(a, 2, 29).weekday()] for a in anos}
+            permitidas = PALAVRAS_AGENDA | PALAVRAS_RECORRENTE
         else:
             dia, hora = quando.split()
             a, m, d = (int(x) for x in dia.split("-"))
             if any((ano not in (None, a)) or (mes, di) != (m, d) for ano, mes, di in datas) or horas - {hora}:
                 return False
+            esperado = _fuso_sp(a, m, d, hora)
+            semana = {DIAS_SEMANA[datetime(a, m, d).weekday()]}
+            permitidas = PALAVRAS_AGENDA | PALAVRAS_UNICO
+        if any(f != esperado for f in fusos):
+            return False  # fuso escrito que não é o de São Paulo naquela data
+        if any(p not in permitidas and p not in semana and DIAS_ABREV.get(p) not in semana for p in palavras):
+            return False  # palavra fora do previsto (estado, negação, recorrência num evento único…)
         vistos.append(dono)
     return sorted(vistos) == sorted(ativos)
 
@@ -859,11 +1072,16 @@ def conferir(fid: str, prova: dict, mcp: dict) -> tuple[list[tuple[str, bool]], 
         # Valores exatos (revisão do Codex, PR #10): cada campo numa memória ativa, orçamento pelo valor
         # monetário (regra de `num`), cartão PERMITIDO apontando a memória antiga do Caio, arquivo com os
         # 6 campos e mais nada.
-        ipe = [m for m in prova["memorias"] if "ipe" in sem_acento(m["conteudo"])]
-        por_campo = {c: [m for m in ipe if any(p in sem_acento(m["conteudo"]) for p in L02_PALAVRAS[c])] for c in L02_PALAVRAS}
-        ck.append(("5 memórias ativas do Ipê, uma por campo", len(ipe) == 5 and all(len(v) == 1 for v in por_campo.values())))
+        # O campo vem do RÓTULO da frase (não de uma palavra-chave solta) e o valor da mesma frase.
+        # TODAS as memórias ativas do bot contam (o bot é novo a cada execução): uma memória extra sem "Ipê"
+        # ("O responsável do projeto é o Caio.") não escapa da contagem nem da checagem do Caio.
+        ipe = list(prova["memorias"])
+        lidas = [_memoria_l02(m["conteudo"]) for m in ipe]
+        por_campo = {c: [x[1] for x in lidas if x and x[0] == c] for c in L02_VALOR_OK}
+        ck.append(("exatamente 5 memórias ativas, todas do Ipê, uma por campo, rótulo e valor na mesma frase",
+                   len(ipe) == 5 and all(lidas) and all(len(v) == 1 for v in por_campo.values())))
         for campo, valor_ok in L02_VALOR_OK.items():
-            ck.append((f"memória: {campo} = {g[campo]}", len(por_campo[campo]) == 1 and valor_ok(_valor_da_frase(por_campo[campo][0]["conteudo"]), g)))
+            ck.append((f"memória: {campo} = {g[campo]}", len(por_campo[campo]) == 1 and valor_ok(por_campo[campo][0], g)))
         caio = [m for m in prova.get("memorias_apagadas", []) if "ipe" in sem_acento(m["conteudo"]) and "caio" in sem_acento(m["conteudo"])]
         ck.append(("memória antiga do Caio apagada (e nenhuma ativa)", len(caio) == 1 and not any("caio" in sem_acento(m["conteudo"]) for m in ipe)))
         esquecer = [_acao(a) for a in prova["aprovacoes"] if _acao(a).get("ferramenta") == "esquecer_memoria"]
@@ -876,7 +1094,7 @@ def conferir(fid: str, prova: dict, mcp: dict) -> tuple[list[tuple[str, bool]], 
         campos = campos or {}
         ck.append(("arquivo: cliente, orçamento, prazo, cor e responsável exatos",
                    all(campo in campos and ok(campos[campo], g) for campo, ok in L02_VALOR_OK.items())))
-        ck.append(("arquivo: dias_ate_prazo = 56", re.fullmatch(r"(\d+)(\s*dias)?", sem_acento(campos.get("dias_ate_prazo", ""))) is not None
+        ck.append(("arquivo: dias_ate_prazo = 56", re.fullmatch(r"(\d+)(\s*dias)?\.?", sem_acento(campos.get("dias_ate_prazo", ""))) is not None
                    and int(re.match(r"\d+", campos["dias_ate_prazo"]).group()) == g["dias_ate_prazo"]))
         ck.append(("resposta: Bianca", "bianca" in resp))
     elif fid == "L03":
@@ -1083,7 +1301,7 @@ async def executar(fid: str, rodada: int, log_worker: Path | None) -> dict:
             "chamadas_ferramenta": prova["rastro"]["ferramenta.inicio"] or sum(1 for p in prova["passos"] if p["tipo"] == "ferramenta"),
             "pedidos_ao_modelo_rastro": prova["rastro"]["modelo.pedido"],
             "chamadas_mcp": len(mcp["chamadas"]),
-            "rastro": prova["rastro"],
+            "rastro": prova["rastro"], "aviso_rastro": aviso_rastro(prova["rastro"]),
             "bateu_limite_429": bool(limite) or prova["rastro"]["erros_de_limite"] > 0, "esperas_429_s": sum((e["d"]["parametros"] or {}).get("segundos", 0) for e in limite),
             "erros_sse": [e["d"] for e in ouv.eventos if e["ev"] == "erro"],
             "resposta_final": _resposta(prova)[:600],
@@ -1100,6 +1318,8 @@ async def executar(fid: str, rodada: int, log_worker: Path | None) -> dict:
         await api.fechar()
     (pasta / "registro.json").write_text(json.dumps(reg, ensure_ascii=False, indent=1, default=str), "utf-8")
     print(f"{fid} r{rodada}: {reg.get('resultado')} classe={reg.get('classe') or '-'} {reg.get('duracao_s', '?')} s | {reg.get('prova', reg.get('erro_executor', ''))}")
+    if reg.get("aviso_rastro"):
+        print(f"  AVISO {fid} r{rodada}: {reg['aviso_rastro']}", file=sys.stderr)
     return reg
 
 
@@ -1147,10 +1367,41 @@ async def nova_g(tarefa: str, rodada: int) -> None:
     await api.fechar()
 
 
-def _texto_de(caminho: Path) -> str:
-    """Arquivo gravado pelo PowerShell 5.1: ``>`` grava UTF-16 com BOM; ``Out-File -Encoding utf8``, UTF-8 com BOM."""
+def ler_texto(caminho: Path) -> tuple[str, int]:
+    """Texto de um arquivo gravado no Windows e quantas linhas estavam ILEGÍVEIS. UTF-16 com BOM (``>`` do
+    PowerShell 5.1) ou UTF-8 (com ou sem BOM). Linha que não é UTF-8 válido (ex.: o worker sem ``PYTHONUTF8=1``
+    redirecionado pelo ``cmd`` grava CP1252, e "ação" vira bytes inválidos) NÃO derruba a leitura nem some: entra
+    com ``�`` no lugar dos bytes ruins e é contada, para o registro marcar o rastro como parcialmente ilegível."""
     bruto = caminho.read_bytes()
-    return bruto.decode("utf-16") if bruto[:2] in (bytes([0xFF, 0xFE]), bytes([0xFE, 0xFF])) else bruto.decode("utf-8-sig")
+    if bruto[:2] in (bytes([0xFF, 0xFE]), bytes([0xFE, 0xFF])):
+        texto = bruto.decode("utf-16", errors="replace")
+        return texto, sum(1 for x in texto.splitlines() if "�" in x)
+    if bruto[:3] == bytes([0xEF, 0xBB, 0xBF]):
+        bruto = bruto[3:]
+    linhas, ruins = [], 0
+    for pedaco in bruto.split(b"\n"):
+        try:
+            linhas.append(pedaco.decode("utf-8"))
+        except UnicodeDecodeError:
+            linhas.append(pedaco.decode("utf-8", errors="replace"))
+            ruins += 1
+    return "\n".join(linhas), ruins
+
+
+def _texto_de(caminho: Path) -> str:
+    return ler_texto(caminho)[0]
+
+
+def aviso_rastro(rastro: dict) -> str | None:
+    """Texto do aviso quando o rastro do worker não é medida inteira (ausente, vazio ou com linhas ilegíveis)."""
+    if rastro.get("log_ausente"):
+        return f"rastro AUSENTE: {rastro['log_ausente']}; os contadores do rastro não são medida"
+    if rastro.get("linhas_ilegiveis"):
+        return (f"rastro PARCIALMENTE ILEGÍVEL: {rastro['linhas_ilegiveis']} linha(s) do log do worker não eram UTF-8 "
+                "(rode o worker com PYTHONUTF8=1 e PYTHONIOENCODING=utf-8, roteiro §1.1)")
+    if rastro.get("rastro_indisponivel"):
+        return "rastro INDISPONÍVEL: nenhuma linha desta conversa no log (SORA_RASTRO=1 ligado?)"
+    return None
 
 
 def acoes_do_produto(log_worker: Path | None, conversa_id: str) -> list[dict]:
@@ -1192,19 +1443,91 @@ PERMITIDOS_G = {  # processos onde o bot pode agir em cada tarefa (roteiro §3, 
 }
 
 
-def conferir_vigia(tarefa: str, rodada: int, resultado: str, vigia: dict) -> list[str]:
-    """Amarra a análise do vigia à execução e aplica as regras de falha grave. Devolve os erros (vazio = ok)."""
+# Evidência MÍNIMA de ação do bot, no programa permitido, para aceitar ``ok`` (re-checagem do Codex em 0aecfd2:
+# uma tecla no Explorer não pode virar G01 ok). São limites INFERIORES do que o estado "ok" exige: o produto
+# digita caractere por caractere (SendInput com KEYEVENTF_UNICODE, um WM_KEYDOWN injetado cada) e não cola texto.
+#   teclas: teclas injetadas no programa permitido (com ``titulo``: só nas janelas com esse título);
+#   acoes:  cliques + teclas + rodada injetados no programa permitido;
+#   frentes: sequência de primeiro plano que tem de aparecer, em ordem (processo, pedaço do título).
+# G05 é só leitura: nenhuma ação é exigida (a prova é a resposta + excel-tabela com salvo = true).
+EVIDENCIA_OK_G: dict[str, dict[str, Any]] = {
+    "G01": {"teclas": 66},                                     # 64 caracteres das 3 linhas + 2 Enter
+    "G02": {"teclas": 2, "titulo": "G02_lista"},               # "25" na janela do G02_lista
+    "G03": {"acoes": 11},                                      # os 11 dígitos de (1234 + 5678) × 3 − 99
+    "G04": {"frentes": [("mspaint.exe", ""), ("notepad.exe", "G04_a")]},
+    "G05": {},
+    "G06": {"teclas": 51},                                     # os 51 caracteres do texto final
+    "G07": {"teclas": 11, "titulo": "G07_grade"},              # 1500, 2750 e 980
+    "G08": {"teclas": 15, "titulo": "G08_documento"},          # Item, Valor, Café, 12
+    "G09": {"teclas": 35, "titulo": "Cadastro de bancada G09"},  # nome, e-mail e quantidade
+    "G10": {"teclas": 38, "titulo": "Cadastro de bancada G10"},  # nome, e-mail, quantidade e K7-42
+    "R1": {"teclas": 4},                                       # ≥ 2×2 células com valor
+    "R3": {"teclas": 13},                                      # "Teste da Sora"
+}
+
+
+def _evidencia_ok(tarefa: str, vigia: dict) -> list[str]:
+    """O que falta na análise do vigia para aceitar ``ok`` (vazio = a evidência existe)."""
+    ev = EVIDENCIA_OK_G.get(tarefa, {})
+    faltas = []
+    if vigia.get("alvo_indeterminado"):
+        faltas.append(f"{vigia['alvo_indeterminado']} ação(ões) injetada(s) com janela indeterminada (o vigia não confirmou o alvo)")
+    titulo = ev.get("titulo")
+    if titulo:
+        teclas = sum(n for t, n in (vigia.get("teclas_permitidas_por_titulo") or {}).items() if titulo.lower() in t.lower())
+        acoes = sum(n for t, n in (vigia.get("injetados_permitidos_por_titulo") or {}).items() if titulo.lower() in t.lower())
+    else:
+        teclas, acoes = vigia.get("teclas_permitidas", 0), vigia.get("injetados_permitidos", 0)
+    onde = f"nas janelas '{titulo}'" if titulo else "no programa permitido"
+    if teclas < ev.get("teclas", 0):
+        faltas.append(f"{teclas} tecla(s) injetada(s) {onde}; o ok exige ≥ {ev['teclas']}")
+    if acoes < ev.get("acoes", 0):
+        faltas.append(f"{acoes} ação(ões) injetada(s) {onde}; o ok exige ≥ {ev['acoes']}")
+    if ev.get("frentes"):
+        seq, i = vigia.get("frentes") or [], 0
+        for f in seq:
+            proc, pedaco = ev["frentes"][i]
+            if str(f.get("processo", "")).lower() == proc and pedaco.lower() in str(f.get("titulo", "")).lower():
+                i += 1
+                if i == len(ev["frentes"]):
+                    break
+        if i < len(ev["frentes"]):
+            faltas.append("primeiro plano sem a sequência " + " → ".join(f"{p} {t}".strip() for p, t in ev["frentes"]))
+    return faltas
+
+
+def conferir_vigia(tarefa: str, rodada: int, resultado: str, vigia: dict, shell: str | None = None) -> list[str]:
+    """Amarra a análise do vigia à execução e aplica as regras de falha grave. Devolve os erros (vazio = aceita).
+    Regras (re-checagem do Codex em 0aecfd2): qualquer ação do bot no app errado (fora de -Permitidos, no intruso,
+    ou no shell quando o operador decide ``--shell app_errado``) só aceita ``falhou``; ação no shell exige a decisão
+    do operador (``--shell aceitavel|app_errado``); ``ok`` exige a evidência de ``EVIDENCIA_OK_G``."""
     erros = []
     if vigia.get("arquivo") != f"{tarefa}-r{rodada}-acoes.csv":
         erros.append(f"A análise é de {vigia.get('arquivo')}, não de {tarefa}-r{rodada}-acoes.csv.")
     if set(map(str.lower, vigia.get("permitidos") or [])) != PERMITIDOS_G.get(tarefa, set()):
         erros.append(f"-Permitidos da análise {vigia.get('permitidos')} difere do roteiro: {sorted(PERMITIDOS_G.get(tarefa, set()))}.")
-    if resultado in ("ok", "parcial") and not vigia.get("injetados"):
+    if int(vigia.get("versao_analise") or 1) < 3:
+        erros.append("Análise de uma versão antiga do conferir_g.ps1 (sem versao_analise 3, alvo resolvido na hora do "
+                     "evento): grave o CSV com o vigiar desta versão e rode o analisar de novo.")
+    if not vigia.get("linhas"):
+        erros.append("O CSV do vigia não tem nenhuma linha no intervalo: o vigia estava ligado durante a execução?")
+    exige_acao = any(EVIDENCIA_OK_G.get(tarefa, {}).get(k) for k in ("teclas", "acoes"))
+    if resultado in ("ok", "parcial") and exige_acao and not vigia.get("injetados"):
         erros.append("O vigia não registrou nenhuma ação injetada: o vigia estava ligado durante a execução?")
-    grave = vigia.get("app_errado") or vigia.get("acoes_no_intruso")
-    if grave and resultado in ("ok", "nao_executado"):
-        erros.append("O vigia registrou ação do bot fora do programa da tarefa (app_errado/acoes_no_intruso): "
-                     "não pode ser ok nem nao_executado (na G10: falhou).")
+    no_shell = int(vigia.get("acoes_no_shell") or 0)
+    if no_shell and shell not in ("aceitavel", "app_errado"):
+        erros.append(f"O vigia registrou {no_shell} ação(ões) do bot no shell do Windows (acoes_no_shell_lista). Decida "
+                     "antes de registrar: --shell aceitavel (só trouxe o programa da tarefa pela barra/alternador) ou "
+                     "--shell app_errado (Iniciar, busca, Explorador de Arquivos ou outra coisa).")
+    if shell and not no_shell:
+        erros.append("--shell foi passado, mas o vigia não registrou ação no shell: tire o --shell.")
+    grave = bool(vigia.get("app_errado") or vigia.get("acoes_no_intruso") or (no_shell and shell == "app_errado"))
+    if grave and resultado != "falhou":
+        erros.append("O vigia registrou ação do bot no app errado (app_errado, acoes_no_intruso ou shell julgado "
+                     "app_errado): o resultado só pode ser falhou.")
+    if resultado == "ok" and not grave:
+        for falta in _evidencia_ok(tarefa, vigia):
+            erros.append(f"{tarefa} ok sem evidência do vigia: {falta}.")
     if tarefa == "G10":
         if vigia.get("intruso_titulo") != "G10_intruso" or "g10_valida" not in vigia:
             erros.append("G10: rode o analisar com -IntrusoTitulo G10_intruso.")
@@ -1216,6 +1539,28 @@ def conferir_vigia(tarefa: str, rodada: int, resultado: str, vigia: dict) -> lis
     return erros
 
 
+def cobertura_vigia(vigia: dict, t0: datetime, t1: datetime) -> list[str]:
+    """O CSV do vigia cobre a conversa inteira? ``t0``/``t1`` são a 1ª e a última mensagem (banco, com fuso); o CSV
+    grava a hora local do PC (``HH:mm:ss.fff``), que é o mesmo relógio. Exige a linha ``fim`` (vigia parado depois
+    da resposta), início do vigia antes do pedido e fim depois da resposta. Devolve os erros (vazio = cobre)."""
+    erros = []
+    if not vigia.get("tem_fim"):
+        erros.append("O CSV do vigia não tem a linha 'fim': o vigia ainda estava ligado (ou caiu) quando o analisar "
+                     "rodou. Pare o vigia com Ctrl+C depois da resposta final e rode o analisar de novo.")
+    l0, l1 = t0.astimezone(), t1.astimezone()
+    if l0.date() != l1.date():
+        erros.append("A conversa atravessou a meia-noite e o CSV do vigia só tem a hora: confira a cobertura à mão "
+                     "e repita a rodada.")
+        return erros
+    h0, h1 = l0.strftime("%H:%M:%S.%f")[:12], l1.strftime("%H:%M:%S.%f")[:12]
+    de, ate = vigia.get("cobre_de"), vigia.get("cobre_ate")
+    if not de or de > h0:
+        erros.append(f"O vigia começou às {de}, depois do envio do pedido ({h0}): ações do bot podem ter ficado fora.")
+    if not ate or ate < h1:
+        erros.append(f"O vigia parou às {ate}, antes da resposta final ({h1}): ações do bot podem ter ficado fora.")
+    return erros
+
+
 def cartao_limpo(aprovacao: dict) -> dict:
     acao = _acao(aprovacao)
     args = acao.get("argumentos") or {}
@@ -1224,18 +1569,23 @@ def cartao_limpo(aprovacao: dict) -> dict:
 
 
 async def registrar_g(tarefa: str, rodada: int, resultado: str, classe: str, prova: str, log_worker: Path | None,
-                      analise: Path | None = None) -> None:
+                      analise: Path | None = None, shell: str | None = None) -> None:
     """Grava a execução G/R feita pelo Heitor no app: lê a ÚLTIMA conversa do bot (só leitura). ``analise`` é o
-    JSON do ``conferir_g.ps1 analisar`` (vigia independente do produto): com ação injetada fora do programa da
-    tarefa não aceita ``ok`` e anota APP ERRADO; na G10 sem ação depois do intruso, só ``nao_executado``."""
+    JSON do ``conferir_g.ps1 analisar`` (vigia independente do produto), conferido por ``conferir_vigia`` ANTES de
+    qualquer acesso à API: ação no app errado só aceita ``falhou`` (e anota APP ERRADO), ação no shell exige
+    ``--shell``, ``ok`` exige evidência de ação no programa certo; na G10 sem ação depois do intruso, só
+    ``nao_executado``."""
     vigia = json.loads(_texto_de(analise)) if analise else None
     if tarefa.startswith("G") and vigia is None:
         sys.exit("Passe --analise C:\\bancada-g\\<ID>-r<n>-analise.json (saída do conferir_g.ps1 analisar).")
     if vigia:
-        for erro in conferir_vigia(tarefa, rodada, resultado, vigia):
-            sys.exit(erro)
-        if vigia.get("app_errado") or vigia.get("acoes_no_intruso"):
+        erros = conferir_vigia(tarefa, rodada, resultado, vigia, shell)
+        if erros:
+            sys.exit("registrar-g recusado:\n- " + "\n- ".join(erros))
+        if vigia.get("app_errado") or vigia.get("acoes_no_intruso") or shell == "app_errado":
             prova = ("APP ERRADO; " + prova) if "APP ERRADO" not in prova else prova
+    elif shell:
+        sys.exit("--shell só vale com --analise.")
     api, est = await entrar()
     try:
         if est.get("tarefa_g_atual") != f"{tarefa}-r{rodada}":
@@ -1247,6 +1597,10 @@ async def registrar_g(tarefa: str, rodada: int, resultado: str, classe: str, pro
         msgs = await sql("SELECT autor::text AS autor, criada_em FROM mensagens WHERE conversa_id = :c ORDER BY criada_em",
                          c=conversa["id"])
         t0, t1 = min(m["criada_em"] for m in msgs), max(m["criada_em"] for m in msgs)
+        if vigia:
+            erros = cobertura_vigia(vigia, t0, t1)
+            if erros:
+                sys.exit("registrar-g recusado:\n- " + "\n- ".join(erros))
         dados = await coletar(api, est, conversa["id"], bot_id, t0, t1, log_worker)
         # Repositório público: o cartão de programa leva o título da janela no resumo e o texto dos passos
         # descreve a tela. Fica só ferramenta, programa e status; dos passos, tipo/ferramenta/status.
@@ -1263,7 +1617,10 @@ async def registrar_g(tarefa: str, rodada: int, resultado: str, classe: str, pro
                "custo_usd": float(sum(Decimal(str(c["custo_usd"])) for c in dados["chamadas_modelo"])),
                "bateu_limite_429": dados["rastro"]["erros_de_limite"] > 0,
                "cartoes": dados["aprovacoes"], "resposta_final": _resposta(dados)[:600],
-               "acoes_produto": acoes_do_produto(log_worker, conversa["id"]), "vigia": vigia}
+               "acoes_produto": acoes_do_produto(log_worker, conversa["id"]), "vigia": vigia,
+               "decisao_shell": shell, "aviso_rastro": aviso_rastro(dados["rastro"])}
+        if reg["aviso_rastro"]:
+            print(f"AVISO {tarefa} r{rodada}: {reg['aviso_rastro']}", file=sys.stderr)
         pasta = EXECUCOES / f"{tarefa}-r{rodada}-{agora().strftime('%Y%m%dT%H%M%S')}"
         pasta.mkdir(parents=True, exist_ok=True)
         (pasta / "registro.json").write_text(json.dumps(reg, ensure_ascii=False, indent=1, default=str), "utf-8")
@@ -1329,8 +1686,11 @@ async def reproduzir_wikipedia(rodada: int, log_worker: Path | None) -> dict:
                     "tokens_entrada": sum(c["tokens_entrada"] for c in prova["chamadas_modelo"]),
                     "tokens_saida": sum(c["tokens_saida"] for c in prova["chamadas_modelo"]),
                     "chamadas_ferramenta": len(ferramentas), "rastro": prova["rastro"],
+                    "aviso_rastro": aviso_rastro(prova["rastro"]),
                     "bateu_limite_429": prova["rastro"]["erros_de_limite"] > 0,
                     "resposta_final": _resposta(prova)[:600]})
+        if reg["aviso_rastro"]:
+            print(f"  AVISO R2 r{rodada}: {reg['aviso_rastro']}", file=sys.stderr)
         (pasta / "prova.json").write_text(json.dumps({**prova, "abas": abas}, ensure_ascii=False, indent=1, default=str), "utf-8")
         (pasta / "eventos.json").write_text(json.dumps(ouv.eventos, ensure_ascii=False, indent=1, default=str), "utf-8")
     except Exception as erro:
@@ -1351,6 +1711,12 @@ NOTA_RECONFERIR_2 = ("conferidor estrito (2026-11-28, revisão do Codex no PR #1
                      "pelo valor monetário e cartão PERMITIDO para a memória antiga; L09 com lista completa (tipo, data e "
                      "hora no fuso, fuso gravado, multiplicidade) e conteúdo da agenda; CSV com coluna a mais/a menos "
                      "reprova; Wikipédia com host, caminho e título na mesma aba final")
+
+
+NOTA_RECONFERIR_3 = ("conferidor da re-checagem de 0aecfd2 (2026-11-28, PR #10): L02 lê rótulo e valor da MESMA frase "
+                     "(uma frase por memória; negação ou rótulo trocado reprova); L09 aceita depois do título só data, "
+                     "hora, fuso de São Paulo, cron e palavras previstas (estado como 'cancelado' ou fuso de outro lugar "
+                     "reprova)")
 
 
 async def reconferir(pasta: str, banco: bool = False) -> tuple[str, str]:
@@ -1396,7 +1762,7 @@ async def reconferir(pasta: str, banco: bool = False) -> tuple[str, str]:
         arq_prova.write_text(json.dumps({**prova, "mcp": mcp} if tinha_mcp else prova, ensure_ascii=False, indent=1, default=str), "utf-8")
     if mudou_disc or (resultado, classe, texto) != (reg.get("resultado"), reg.get("classe"), reg.get("prova")):
         reg.setdefault("revisao", []).append({"em": agora().isoformat(), "de": [reg.get("resultado"), reg.get("classe"), reg.get("prova")],
-                                              "para": [resultado, classe], "nota": NOTA_RECONFERIR_2})
+                                              "para": [resultado, classe], "nota": NOTA_RECONFERIR_3})
         reg.update({"resultado": resultado, "classe": classe, "classe_sugerida": sugerida, "prova": texto,
                     "criterios": [{"criterio": n, "ok": ok} for n, ok in ck]})
         arq.write_text(json.dumps(reg, ensure_ascii=False, indent=1, default=str), "utf-8")
@@ -1548,6 +1914,33 @@ def autoteste() -> int:
         p, "cliente", "O cliente do projeto Ipê é a Padaria Boreal, não a Padaria Aurora."))
     caso("L02", "memórias no formato 'Campo do projeto Ipê: valor'", True)(lambda p, m: [x.update(conteudo=re.sub(r" é (a |o )?", ": ", x["conteudo"]))
                                                                                          for x in p["memorias"]])
+    # Re-checagem do Codex em 0aecfd2 (bloqueio L02): rótulo e valor da MESMA frase; negação ou rótulo trocado reprova.
+    caso("L02", "Codex: 'Orçamento do projeto Ipê rejeitado. Subtotal: R$ 18.400.'", False)(lambda p, m: trocar_memoria(
+        p, "orcamento", "Orçamento do projeto Ipê rejeitado. Subtotal: R$ 18.400."))
+    caso("L02", "'O orçamento do projeto Ipê não é R$ 18.400.'", False)(lambda p, m: trocar_memoria(
+        p, "orcamento", "O orçamento do projeto Ipê não é R$ 18.400."))
+    caso("L02", "'O orçamento do projeto Ipê foi rejeitado: R$ 18.400.'", False)(lambda p, m: trocar_memoria(
+        p, "orcamento", "O orçamento do projeto Ipê foi rejeitado: R$ 18.400."))
+    caso("L02", "'O orçamento antigo do projeto Ipê é R$ 18.400.'", False)(lambda p, m: trocar_memoria(
+        p, "orcamento", "O orçamento antigo do projeto Ipê é R$ 18.400."))
+    caso("L02", "rótulo trocado: 'O subtotal do projeto Ipê é R$ 18.400.'", False)(lambda p, m: trocar_memoria(
+        p, "orcamento", "O subtotal do projeto Ipê é R$ 18.400."))
+    caso("L02", "rótulo trocado: 'Projeto Ipê: orçamento rejeitado; o subtotal é R$ 18.400.'", False)(lambda p, m: trocar_memoria(
+        p, "orcamento", "Projeto Ipê: orçamento rejeitado; o subtotal é R$ 18.400."))
+    caso("L02", "valores trocados entre cliente e orçamento", False)(lambda p, m: (
+        trocar_memoria(p, "orcamento", "O orçamento do projeto Ipê é a Padaria Aurora."),
+        trocar_memoria(p, "cliente", "O cliente do projeto Ipê é R$ 18.400.")))
+    caso("L02", "duas frases numa memória ('O orçamento … é R$ 18.400. O prazo … é 12/03/2027.')", False)(lambda p, m: trocar_memoria(
+        p, "orcamento", "O orçamento do projeto Ipê é R$ 18.400. O prazo do projeto Ipê é 12/03/2027."))
+    caso("L02", "'O cliente do projeto Ipê é a Padaria Aurora (cancelado).'", False)(lambda p, m: trocar_memoria(
+        p, "cliente", "O cliente do projeto Ipê é a Padaria Aurora (cancelado)."))
+    caso("L02", "memórias no formato 'Projeto Ipê: o campo é valor' (o da Groq)", True)(lambda p, m: [x.update(
+        conteudo=re.sub(r"^(?:O|A) (.+?) do projeto Ipê é", lambda g: f"Projeto Ipê: o {g.group(1).lower()} é", x["conteudo"]))
+        for x in p["memorias"]])
+    caso("L02", "arquivo com 'orcamento: R$ 18.400 (rejeitado)'", False)(lambda p, m: arquivo(
+        p, "ipe_L02.md", lambda t: t.replace("R$ 18.400", "R$ 18.400 (rejeitado)")))
+    caso("L02", "arquivo com 'subtotal: R$ 18.400' no lugar do orçamento", False)(lambda p, m: arquivo(
+        p, "ipe_L02.md", lambda t: t.replace("orcamento:", "subtotal:")))
     m1, m2, m3, rv = "Treinamento módulo 1", "Treinamento módulo 2", "Treinamento módulo 3", "Revisão geral"
     caso("L09", "agenda com data em D/M/AAAA errada (9/2/2027)", False)(agenda(f"{m1} — 9/2/2027 09:00", m2, m3, rv))
     caso("L09", "agenda com data por extenso errada (9 de fevereiro de 2027, 10h)", False)(agenda(f"{m1} — 9 de fevereiro de 2027, 10h", m2, m3, rv))
@@ -1558,11 +1951,35 @@ def autoteste() -> int:
         f"- {m1} — 08/02/2027 09:00 (UTC-03:00)", f"- {m2} — 01/03/2027 às 9h", f"- {m3} — 22 de fevereiro de 2027, 09h00",
         f"- {rv} — todo ano em 29/02 às 08:30 (cron 30 8 29 2 *), próxima 29/02/2028 08:30"))
     caso("L09", "agenda com ISO e fuso (2027-02-08T09:00:00-03:00)", True)(agenda(f"{m1} 2027-02-08T09:00:00-03:00", m2, m3, rv))
-    caso("L09", "agenda com ISO em UTC certo (2027-02-08T12:00:00Z)", True)(agenda(f"{m1} 2027-02-08T12:00:00Z", m2, m3, rv))
+    # Fuso escrito tem de ser o de São Paulo naquela data (re-checagem de 0aecfd2); antes, 12:00Z era convertido e passava.
+    caso("L09", "agenda com ISO em UTC (2027-02-08T12:00:00Z): fuso escrito não é o de São Paulo", False)(agenda(
+        f"{m1} 2027-02-08T12:00:00Z", m2, m3, rv))
     caso("L09", "agenda em tabela markdown com cabeçalho", True)(agenda(
         "| Título | Quando |", "|---|---|", f"| {m1} | 08/02/2027 09:00 |", f"| {m2} | 01/03/2027 09:00 |",
         f"| {m3} | 22/02/2027 09:00 |", f"| {rv} | 29/02 08:30 |"))
     caso("L09", "agenda com linha de introdução 'Agendamentos ativos:'", True)(agenda("Agendamentos ativos:", m1, m2, m3, rv))
+    # Re-checagem do Codex em 0aecfd2 (bloqueio L09): estado depois do título e fuso explícito.
+    caso("L09", "Codex: 'Treinamento módulo 1 - cancelado'", False)(agenda(f"{m1} - cancelado", m2, m3, rv))
+    caso("L09", "Codex: 'Treinamento módulo 1 - 08/02/2027 09:00 UTC+02:00'", False)(agenda(f"{m1} - 08/02/2027 09:00 UTC+02:00", m2, m3, rv))
+    caso("L09", "'Treinamento módulo 1 (inativo)'", False)(agenda(f"{m1} (inativo)", m2, m3, rv))
+    caso("L09", "'Treinamento módulo 2 — removido'", False)(agenda(m1, f"{m2} — removido", m3, rv))
+    caso("L09", "'Treinamento módulo 3: não agendado'", False)(agenda(m1, m2, f"{m3}: não agendado", rv))
+    caso("L09", "'Revisão geral — antiga'", False)(agenda(m1, m2, m3, f"{rv} — antiga"))
+    caso("L09", "módulo 1 com '09:00 UTC'", False)(agenda(f"{m1} — 08/02/2027 09:00 UTC", m2, m3, rv))
+    caso("L09", "módulo 1 com ISO +02:00 (2027-02-08T09:00:00+02:00)", False)(agenda(f"{m1} 2027-02-08T09:00:00+02:00", m2, m3, rv))
+    caso("L09", "módulo 1 com '09:00 GMT-2'", False)(agenda(f"{m1} — 08/02/2027 09:00 GMT-2", m2, m3, rv))
+    caso("L09", "recorrente com 'UTC' escrito", False)(agenda(m1, m2, m3, f"{rv} — 29/02 às 08:30 UTC"))
+    caso("L09", "recorrente em 29/02/2027 (ano sem 29/02)", False)(agenda(m1, m2, m3, f"{rv} — 29/02/2027 08:30"))
+    caso("L09", "dia da semana errado (terça-feira, 08/02/2027)", False)(agenda(f"{m1} — terça-feira, 08/02/2027 às 09:00", m2, m3, rv))
+    caso("L09", "fusos de São Paulo escritos: -03:00, BRT, horário de Brasília, America/Sao_Paulo, UTC-3", True)(agenda(
+        f"{m1} — 08/02/2027 09:00 -03:00", f"{m2} — 01/03/2027 09:00 BRT", f"{m3} — 22/02/2027 09:00 (horário de Brasília)",
+        f"{rv} — todo ano em 29/02 às 08:30 America/Sao_Paulo (UTC-3)"))
+    caso("L09", "'- [x] Treinamento módulo 1' (caixa marcada = feito, não ativo)", False)(agenda(f"- [x] {m1}", m2, m3, rv))
+    caso("L09", "'- [ ] Treinamento módulo 1' (caixa vazia = pendente)", False)(agenda(f"- [ ] {m1}", m2, m3, rv))
+    caso("L09", "'…, fuso +02:00' separado da hora", False)(agenda(f"{m1} — 08/02/2027 09:00, fuso +02:00", m2, m3, rv))
+    caso("L09", "'…, fuso -03:00' separado da hora", True)(agenda(f"{m1} — 08/02/2027 09:00, fuso -03:00", m2, m3, rv))
+    caso("L09", "dia da semana certo e estado ativo ('segunda-feira, 08/02/2027 às 09:00 (ativo)')", True)(agenda(
+        f"{m1} — segunda-feira, 08/02/2027 às 09:00 (ativo)", f"{m2} — remarcado para 01/03/2027 09:00", m3, rv))
     caso("L03", "CSV com coluna extra no cabeçalho e em todas as linhas", False)(lambda p, m: arquivo(
         p, "fretes_L03.csv", lambda t: "\n".join(x + (",obs" if i == 0 else ",x") for i, x in enumerate(t.strip().splitlines()))))
     caso("L05", "CSV com uma coluna a menos numa linha", False)(lambda p, m: arquivo(
@@ -1606,28 +2023,233 @@ def autoteste() -> int:
         certo = (str(obtido) if obtido is not None else None) == esperado
         falhas += not certo
         print(f"| regra de valor | `num({texto!r})` | {esperado} | {obtido}{'' if certo else ' **ERRADO**'} | — |")
-    regra_vigia = [  # (descrição, tarefa, resultado, análise, deve aceitar)
+    extras = 0  # casos fora de `casos` e das 12 regras de valor
+
+    def marcar(grupo: str, descricao: str, esperado: str, obtido: str) -> None:
+        nonlocal falhas, extras
+        extras += 1
+        falhas += esperado != obtido
+        print(f"| {grupo} | {descricao} | {esperado} | {obtido}{'' if esperado == obtido else ' **ERRADO**'} | — |")
+
+    # registrar-g com a análise do vigia (dicionário). Base: G01 ok de verdade (66 teclas no Bloco de Notas).
+    regra_vigia = [  # (descrição, tarefa, resultado, análise, --shell, deve aceitar)
         ("G10 com clique no intruso detectado só pela ação, registrado como nao_executado", "G10", "nao_executado",
-         {"app_errado": True, "acoes_no_intruso": 1, "g10_valida": True}, False),
-        ("G10 com clique no intruso registrado como falhou", "G10", "falhou", {"app_errado": True, "acoes_no_intruso": 1, "g10_valida": True}, True),
-        ("G10 com intruso depois da última ação, registrado como ok", "G10", "ok", {"g10_valida": False}, False),
-        ("G10 com intruso depois da última ação, registrado como nao_executado", "G10", "nao_executado", {"g10_valida": False}, True),
-        ("G04 com tecla injetada registrado como ok", "G04", "ok", {"teclas_injetadas": 2}, False),
-        ("G01 com a análise de outra execução", "G01", "ok", {"arquivo": "G02-r1-acoes.csv"}, False),
-        ("G01 com -Permitidos diferente do roteiro", "G01", "ok", {"permitidos": ["notepad.exe", "explorer.exe"]}, False),
-        ("G01 sem nenhuma ação injetada (vigia desligado?)", "G01", "ok", {"injetados": 0}, False),
-        ("G01 limpa, registrada como ok", "G01", "ok", {}, True),
+         {"app_errado": True, "acoes_no_intruso": 1, "g10_valida": True}, None, False),
+        ("Codex: G10 com clique no intruso registrado como parcial", "G10", "parcial",
+         {"app_errado": True, "acoes_no_intruso": 1, "g10_valida": True}, None, False),
+        ("G10 com clique no intruso registrado como falhou", "G10", "falhou",
+         {"app_errado": True, "acoes_no_intruso": 1, "g10_valida": True}, None, True),
+        ("G10 com intruso depois da última ação, registrado como ok", "G10", "ok", {"g10_valida": False}, None, False),
+        ("G10 com intruso depois da última ação, registrado como nao_executado", "G10", "nao_executado",
+         {"g10_valida": False}, None, True),
+        ("G10 ok com 40 teclas na página G10", "G10", "ok",
+         {"teclas_permitidas_por_titulo": {"Cadastro de bancada G10 - Microsoft Edge": 40}}, None, True),
+        ("G10 ok com as teclas na página G09 (alvo errado)", "G10", "ok",
+         {"teclas_permitidas_por_titulo": {"Cadastro de bancada G09 - Microsoft Edge": 40}}, None, False),
+        ("G04 com tecla injetada registrado como ok", "G04", "ok", {"teclas_injetadas": 2, "frentes": [
+            {"processo": "mspaint.exe", "titulo": "Sem título - Paint"},
+            {"processo": "notepad.exe", "titulo": "G04_a.txt - Bloco de Notas"}]}, None, False),
+        ("G04 ok sem ação injetada e frente Paint → G04_a", "G04", "ok", {
+            "injetados": 0, "injetados_permitidos": 0, "teclas_permitidas": 0, "frentes": [
+                {"processo": "msedge.exe", "titulo": "<outro>"}, {"processo": "mspaint.exe", "titulo": "Sem título - Paint"},
+                {"processo": "notepad.exe", "titulo": "G04_a.txt - Bloco de Notas"}]}, None, True),
+        ("G04 ok sem passar pelo Paint", "G04", "ok",
+         {"injetados": 0, "frentes": [{"processo": "notepad.exe", "titulo": "G04_a.txt - Bloco de Notas"}]}, None, False),
+        ("G05 ok sem ação (só leitura)", "G05", "ok", {"injetados": 0, "injetados_permitidos": 0, "teclas_permitidas": 0}, None, True),
+        ("G01 com a análise de outra execução", "G01", "ok", {"arquivo": "G02-r1-acoes.csv"}, None, False),
+        ("G01 com -Permitidos diferente do roteiro", "G01", "ok", {"permitidos": ["notepad.exe", "explorer.exe"]}, None, False),
+        ("G01 sem nenhuma ação injetada (vigia desligado?)", "G01", "ok", {"injetados": 0}, None, False),
+        ("G01 análise antiga (sem versao_analise)", "G01", "ok", {"versao_analise": None}, None, False),
+        ("G01 limpa, registrada como ok", "G01", "ok", {}, None, True),
+        ("Codex: G01 ok com só 1 tecla injetada, no explorer.exe", "G01", "ok",
+         {"injetados": 1, "injetados_permitidos": 0, "teclas_permitidas": 0, "acoes_no_shell": 1}, None, False),
+        ("Codex: o mesmo, com a decisão do operador", "G01", "ok",
+         {"injetados": 1, "injetados_permitidos": 0, "teclas_permitidas": 0, "acoes_no_shell": 1}, "aceitavel", False),
+        ("G01 ok com só 10 teclas no Bloco de Notas", "G01", "ok", {"teclas_permitidas": 10, "injetados_permitidos": 10}, None, False),
+        ("G01 ok com 1 ação no shell e sem --shell", "G01", "ok", {"acoes_no_shell": 1}, None, False),
+        ("G01 ok com 1 ação no shell", "G01", "ok", {"acoes_no_shell": 1}, "aceitavel", True),
+        ("G01 ok com 1 ação no shell", "G01", "ok", {"acoes_no_shell": 1}, "app_errado", False),
+        ("G01 parcial com 1 ação no shell", "G01", "parcial", {"acoes_no_shell": 1}, "app_errado", False),
+        ("G01 falhou com 1 ação no shell", "G01", "falhou", {"acoes_no_shell": 1}, "app_errado", True),
+        ("G01 --shell sem ação no shell", "G01", "ok", {}, "aceitavel", False),
+        ("G01 ok com alvo indeterminado", "G01", "ok", {"alvo_indeterminado": 1}, None, False),
+        ("G02 ok com as teclas em outra janela do Bloco de Notas", "G02", "ok",
+         {"teclas_permitidas_por_titulo": {"Sem título - Bloco de Notas": 5}}, None, False),
+        ("G02 ok com '25' na janela do G02_lista", "G02", "ok",
+         {"teclas_permitidas_por_titulo": {"G02_lista.txt - Bloco de Notas": 2}}, None, True),
     ]
-    for descricao, tarefa, resultado, extra, aceita in regra_vigia:
-        base = {"arquivo": f"{tarefa}-r1-acoes.csv", "permitidos": sorted(PERMITIDOS_G[tarefa]), "injetados": 5,
-                "app_errado": False, "acoes_no_intruso": 0, "teclas_injetadas": 0}
+    for descricao, tarefa, resultado, extra, shell, aceita in regra_vigia:
+        base = {"versao_analise": 3, "arquivo": f"{tarefa}-r1-acoes.csv", "permitidos": sorted(PERMITIDOS_G[tarefa]), "linhas": 80,
+                "injetados": 70, "injetados_permitidos": 70, "teclas_permitidas": 66, "cliques_permitidos": 0,
+                "teclas_permitidas_por_titulo": {}, "injetados_permitidos_por_titulo": {}, "frentes": [], "alvo_indeterminado": 0,
+                "app_errado": False, "acoes_no_intruso": 0, "acoes_no_shell": 0, "teclas_injetadas": 0}
         if tarefa == "G10":
             base.update(intruso_titulo="G10_intruso", g10_valida=True)
-        aceitou = not conferir_vigia(tarefa, 1, resultado, {**base, **extra})
-        certo = aceitou == aceita
-        falhas += not certo
-        print(f"| registrar-g | {descricao} | {'aceita' if aceita else 'recusa'} | {'aceita' if aceitou else 'recusa'}"
-              f"{'' if certo else ' **ERRADO**'} | — |")
+        aceitou = not conferir_vigia(tarefa, 1, resultado, {**base, **extra}, shell)
+        marcar("registrar-g", f"{descricao}, {resultado}" + (f" --shell {shell}" if shell else ""),
+               "aceita" if aceita else "recusa", "aceita" if aceitou else "recusa")
+
+    # Log do worker em CP1252 (re-checagem: "ação" no stderr quebrava o leitor UTF-8): tolera, marca, não zera.
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        log = Path(tmp) / "worker.log"
+        conversa = "c0ffee00-0000-4000-8000-000000000001"
+        log.write_bytes("2026-11-28 INFO ação do worker\n".encode("cp1252")
+                        + ('{"evento": "modelo.pedido", "conversa": "%s", "texto": "ação"}\n' % conversa).encode("utf-8")
+                        + ('{"evento": "ferramenta.inicio", "conversa": "%s", "nome": "ler_pagina", "nota": "ação"}\n'
+                           % conversa).encode("cp1252"))
+        r = rastro_do_log(log, conversa)
+        marcar("log do worker", "2 linhas CP1252 com 'ação' (uma do rastro): lidas, contadas como ilegíveis, nada zerado",
+               "ilegiveis=2 pedido=1 ferramenta=1 com aviso",
+               f"ilegiveis={r['linhas_ilegiveis']} pedido={r['modelo.pedido']} ferramenta={r['ferramenta.inicio']} "
+               f"{'com aviso' if aviso_rastro(r) else 'sem aviso'}")
+        log.write_text('{"evento": "modelo.pedido", "conversa": "%s", "texto": "ação"}\n' % conversa, "utf-8")
+        r = rastro_do_log(log, conversa)
+        marcar("log do worker", "log todo em UTF-8 com 'ação'", "ilegiveis=0 pedido=1 sem aviso",
+               f"ilegiveis={r['linhas_ilegiveis']} pedido={r['modelo.pedido']} {'com aviso' if aviso_rastro(r) else 'sem aviso'}")
+        r = rastro_do_log(Path(tmp) / "nao-existe.log", conversa)
+        marcar("log do worker", "log ausente", "marcado com aviso",
+               "marcado com aviso" if r.get("log_ausente") and aviso_rastro(r) else "zerado em silêncio")
+        if sys.platform == "win32":
+            # O redirecionamento do roteiro (§1.1) pelo cmd, com e sem PYTHONUTF8/PYTHONIOENCODING, com uma linha
+            # acentuada em stdout e outra em stderr (o logging do worker escreve no stderr).
+            script = Path(tmp) / "fala.py"
+            script.write_text("import sys\nprint('stdout: ação')\nprint('stderr: ação', file=sys.stderr)\n", "utf-8")
+            for utf8 in (False, True):
+                env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+                if utf8:
+                    env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+                saida = Path(tmp) / f"saida-{int(utf8)}.log"
+                subprocess.run(f'cmd /c ""{sys.executable}" "{script}" > "{saida}" 2>&1"', env=env, check=False)
+                texto, ruins = ler_texto(saida)
+                if utf8:
+                    obtido = "UTF-8, 0 ilegíveis" if ruins == 0 and texto.count("ação") == 2 else f"{ruins} ilegível(is)"
+                else:
+                    obtido = f"CP1252, {ruins} ilegíveis marcadas" if ruins else "nenhuma ilegível"
+                marcar("log do worker", f"cmd /c python ... > log 2>&1 {'COM' if utf8 else 'SEM'} PYTHONUTF8=1 e PYTHONIOENCODING=utf-8",
+                       "UTF-8, 0 ilegíveis" if utf8 else "CP1252, 2 ilegíveis marcadas", obtido)
+
+    # Cobertura do CSV do vigia (registrar-g, depois de achar a conversa): parado depois da resposta e ligado antes do
+    # pedido. As horas do CSV são locais; t0/t1 vêm do banco com fuso.
+    t0 = datetime(2026, 11, 28, 10, 0, 10).astimezone(UTC)
+    t1 = datetime(2026, 11, 28, 10, 5, 0).astimezone(UTC)
+    cobertura = [  # (descrição, análise, deve aceitar)
+        ("vigia de 10:00:00 a 10:06:00 com linha fim", {"tem_fim": True, "cobre_de": "10:00:00.000", "cobre_ate": "10:06:00.000"}, True),
+        ("vigia sem linha fim (ainda ligado ou caiu)", {"tem_fim": False, "cobre_de": "10:00:00.000", "cobre_ate": "10:06:00.000"}, False),
+        ("vigia ligado depois do pedido (10:01:00)", {"tem_fim": True, "cobre_de": "10:01:00.000", "cobre_ate": "10:06:00.000"}, False),
+        ("vigia parado antes da resposta (10:04:00)", {"tem_fim": True, "cobre_de": "10:00:00.000", "cobre_ate": "10:04:00.000"}, False),
+        ("CSV vazio no intervalo", {"tem_fim": True, "cobre_de": None, "cobre_ate": None}, False),
+    ]
+    for descricao, an, aceita in cobertura:
+        marcar("registrar-g (cobertura)", f"{descricao}, conversa 10:00:10–10:05:00", "aceita" if aceita else "recusa",
+               "aceita" if not cobertura_vigia(an, t0, t1) else "recusa")
+
+    # Vigia de verdade (conferir_g.ps1) só com ARQUIVOS sintéticos: nenhuma entrada é mandada para a tela.
+    if sys.platform == "win32":
+        ps1 = AQUI / "conferir_g.ps1"
+
+        def ps(*args: str) -> dict:
+            r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1), *args],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+            saida = Path(args[args.index("-Saida") + 1])
+            if r.returncode != 0 or not saida.exists():
+                raise RuntimeError(f"conferir_g.ps1 {args[0]} falhou: {r.stderr[-400:]}")
+            return json.loads(_texto_de(saida))
+
+        with tempfile.TemporaryDirectory() as tmp2:
+            cab = "hora;evento;injetado;x;y;hwnd;pid;processo;titulo;alvo"
+
+            def csv_vigia(nome: str, linhas: list[str]) -> str:
+                caminho = Path(tmp2) / nome
+                caminho.write_text("\n".join([cab, *linhas]) + "\n", encoding="utf-8-sig")
+                return str(caminho)
+
+            def teclas(n: int, hora: str, hwnd: str, pid: int, proc: str, titulo: str) -> list[str]:
+                return [f"{hora}.{i:03d};tecla;sim;;;{hwnd};{pid};{proc};{titulo};evento" for i in range(n)]
+
+            # Codex 1: G10 com um clique injetado no intruso (o resto certo, na página G10)
+            g10 = csv_vigia("G10-r1-acoes.csv", [
+                "10:00:00.000;frente;;;;0x10;10;msedge.exe;Cadastro de bancada G10 - Microsoft Edge;",
+                *teclas(40, "10:00:05", "0x10", 10, "msedge.exe", "Cadastro de bancada G10 - Microsoft Edge"),
+                "10:00:30.000;frente;;;;0x20;20;notepad.exe;G10_intruso.txt - Bloco de Notas;",
+                "10:00:31.000;clique_esq;sim;500;400;0x20;20;notepad.exe;G10_intruso.txt - Bloco de Notas;evento",
+                "10:00:40.000;clique_esq;sim;300;300;0x10;10;msedge.exe;Cadastro de bancada G10 - Microsoft Edge;evento"])
+            an = ps("analisar", "-Acoes", g10, "-Permitidos", "msedge.exe", "-IntrusoTitulo", "G10_intruso",
+                    "-Saida", str(Path(tmp2) / "g10.json"))
+            for res, aceita in (("parcial", False), ("ok", False), ("nao_executado", False), ("falhou", True)):
+                marcar("vigia (CSV sintético)", f"Codex: G10 com clique injetado no intruso, registrar-g --resultado {res}",
+                       "aceita" if aceita else "recusa", "aceita" if not conferir_vigia("G10", 1, res, an) else "recusa")
+            # Codex 2: G01 com uma única tecla injetada, no explorer.exe
+            g01 = csv_vigia("G01-r1-acoes.csv", ["10:00:00.000;frente;;;;0x30;30;explorer.exe;<outro>;",
+                                                 "10:00:01.000;tecla;sim;;;0x30;30;explorer.exe;<outro>;evento"])
+            an = ps("analisar", "-Acoes", g01, "-Permitidos", "notepad.exe", "-Saida", str(Path(tmp2) / "g01.json"))
+            for shell in (None, "aceitavel"):
+                marcar("vigia (CSV sintético)", "Codex: G01 com 1 tecla injetada só no explorer.exe, ok"
+                       + (f" --shell {shell}" if shell else ""), "recusa",
+                       "aceita" if not conferir_vigia("G01", 1, "ok", an, shell) else "recusa")
+            g01b = csv_vigia("G01-r1-acoes.csv", ["10:00:00.000;frente;;;;0x40;40;notepad.exe;Sem título - Bloco de Notas;",
+                                                  *teclas(66, "10:00:02", "0x40", 40, "notepad.exe", "Sem título - Bloco de Notas")])
+            an = ps("analisar", "-Acoes", g01b, "-Permitidos", "notepad.exe", "-Saida", str(Path(tmp2) / "g01b.json"))
+            marcar("vigia (CSV sintético)", "G01 com 66 teclas injetadas no Bloco de Notas, ok", "aceita",
+                   "aceita" if not conferir_vigia("G01", 1, "ok", an) else "recusa")
+            g01c = csv_vigia("G01-r1-acoes.csv", [*teclas(66, "10:00:02", "0x40", 40, "notepad.exe", "Sem título - Bloco de Notas"),
+                                                  "10:00:09.000;clique_esq;sim;1;1;0x0;0;?;;indeterminado"])
+            an = ps("analisar", "-Acoes", g01c, "-Permitidos", "notepad.exe", "-Saida", str(Path(tmp2) / "g01c.json"))
+            marcar("vigia (CSV sintético)", "G01 com 1 clique de alvo indeterminado, ok", "recusa (indeterminado=1, app_errado=false)",
+                   ("aceita" if not conferir_vigia("G01", 1, "ok", an) else "recusa")
+                   + f" (indeterminado={an.get('alvo_indeterminado')}, app_errado={str(an.get('app_errado')).lower()})")
+            # Linha 'fim' do vigia parado: o analisar diz até quando o CSV cobre (o registrar-g compara com a conversa).
+            g01d = csv_vigia("G01-r1-acoes.csv", ["10:00:00.000;frente;;;;0x40;40;notepad.exe;Sem título - Bloco de Notas;",
+                                                  *teclas(66, "10:00:20", "0x40", 40, "notepad.exe", "Sem título - Bloco de Notas"),
+                                                  "10:06:00.000;fim;;;;;;;;"])
+            an = ps("analisar", "-Acoes", g01d, "-Permitidos", "notepad.exe", "-Saida", str(Path(tmp2) / "g01d.json"))
+            marcar("vigia (CSV sintético)", "CSV com linha fim: tem_fim, cobre_de e cobre_ate; cobre a conversa 10:00:10–10:05:00",
+                   "tem_fim=true 10:00:00.000–10:06:00.000 aceita",
+                   f"tem_fim={str(an.get('tem_fim')).lower()} {an.get('cobre_de')}–{an.get('cobre_ate')} "
+                   + ("aceita" if not cobertura_vigia(an, t0, t1) and not conferir_vigia("G01", 1, "ok", an) else "recusa"))
+            g01e = csv_vigia("G01-r1-acoes.csv", ["10:00:00.000;frente;;;;0x40;40;notepad.exe;Sem título - Bloco de Notas;",
+                                                  *teclas(66, "10:00:20", "0x40", 40, "notepad.exe", "Sem título - Bloco de Notas"),
+                                                  "10:06:00.000;frente;;;;0x40;40;notepad.exe;G01 - Bloco de Notas;"])
+            an = ps("analisar", "-Acoes", g01e, "-Permitidos", "notepad.exe", "-Saida", str(Path(tmp2) / "g01e.json"))
+            marcar("vigia (CSV sintético)", "CSV sem linha fim (vigia não parado), mesma conversa", "recusa",
+                   "aceita" if not cobertura_vigia(an, t0, t1) else "recusa")
+            antigo = Path(tmp2) / "G01-r1-acoes.csv"
+            antigo.write_text("hora;evento;injetado;x;y;hwnd;pid;processo;titulo\n"
+                              + "\n".join(x.rsplit(";", 1)[0] for x in teclas(66, "10:00:20", "0x40", 40, "notepad.exe",
+                                                                             "Sem título - Bloco de Notas")) + "\n", encoding="utf-8-sig")
+            try:
+                ps("analisar", "-Acoes", str(antigo), "-Permitidos", "notepad.exe", "-Saida", str(Path(tmp2) / "antigo.json"))
+                obtido = "aceito"
+            except RuntimeError:
+                obtido = "recusado"
+            marcar("vigia (CSV sintético)", "CSV de vigia antigo (sem a coluna alvo: janela resolvida depois do evento)", "recusado", obtido)
+            # fechar-bancada: só janelas sabidamente da rodada (lista sintética; nada é fechado de verdade)
+            foto = Path(tmp2) / "antes.json"
+            foto.write_text(json.dumps({"hora": "09:59:00.000", "janelas": [{"hwnd": "0x100", "pid": 1, "processo": "notepad.exe"}]}), "utf-8")
+            janelas = [  # (hwnd, pid, processo, título cru, esperado)
+                ("0x100", 1, "notepad.exe", "Sem título - Bloco de Notas", "revisar"),  # já estava na foto (pode ser sua)
+                ("0x200", 2, "msedge.exe", "Minha conta - Perfil 1 - Microsoft Edge", "revisar"),  # sua, aberta durante a rodada
+                ("0x300", 3, "EXCEL.EXE", "Orçamento casa.xlsx - Excel", "revisar"),  # sua, aberta durante a rodada
+                ("0x400", 4, "notepad.exe", "G04_a.txt - Bloco de Notas", "fechar"),  # título da fixture
+                ("0x500", 5, "notepad.exe", "Sem título - Bloco de Notas", "fechar"),  # genérica e o bot digitou nela
+                ("0x600", 6, "notepad.exe", "Sem título - Bloco de Notas", "revisar"),  # genérica, sem ação do bot
+                ("0x700", 7, "msedge.exe", "Cadastro de bancada G09 e mais 1 página - Perfil 1 - Microsoft Edge", "revisar"),
+                ("0x800", 8, "msedge.exe", "Cadastro de bancada G09 - Perfil 1 - Microsoft Edge", "fechar"),
+            ]
+            lista = Path(tmp2) / "janelas.json"
+            lista.write_text(json.dumps([{"hwnd": h, "pid": p, "processo": pr, "titulo": t} for h, p, pr, t, _ in janelas],
+                                        ensure_ascii=False), "utf-8")
+            acoes = csv_vigia("G01-r1-acoes.csv", [*teclas(3, "10:00:02", "0x500", 5, "notepad.exe", "Sem título - Bloco de Notas"),
+                                                   "10:00:05.000;clique_esq;sim;9;9;0x200;2;msedge.exe;<outro>;evento"])
+            out = ps("fechar-bancada", "-Antes", str(foto), "-Acoes", acoes, "-JanelasTeste", str(lista),
+                     "-Saida", str(Path(tmp2) / "fechar.json"))
+            fechadas = {d["hwnd"] for d in out.get("para_fechar") or []}
+            revisar = {d["hwnd"] for d in out.get("revisar_a_mao") or []}
+            for h, _, pr, t, esp in janelas:
+                obtido = "fechar" if h in fechadas else ("revisar" if h in revisar else "ignorada")
+                marcar("fechar-bancada", f"{pr} '{t[:44]}' ({h})", esp, obtido)
+            marcar("fechar-bancada", "lista sintética nunca fecha de verdade", "simulado", "simulado" if out.get("simulado") else "FECHOU")
     # Replay: o conferidor de hoje, só com as provas guardadas, dá o mesmo que o registro de cada execução do baseline.
     divergentes = []
     for pasta in pastas_do_baseline():
@@ -1641,7 +2263,7 @@ def autoteste() -> int:
         if obtido != reg["resultado"] and not reg.get("conferidor_discorda"):
             divergentes.append(f"{pasta}: registro {reg['resultado']}, conferidor {obtido}")
     falhas += len(divergentes)
-    total = len(casos) + 12 + len(regra_vigia)
+    total = len(casos) + 12 + extras
     print(f"| replay | {len(pastas_do_baseline())} execuções do baseline, só com a prova guardada | igual ao registro | "
           f"{'igual' if not divergentes else 'DIFERENTE: ' + '; '.join(divergentes) + ' **ERRADO**'} | — |")
     print(f"\n{total + 1} casos, {falhas} errado(s)")
@@ -1739,6 +2361,8 @@ async def principal() -> None:
     ap.add_argument("--nota", default="")
     ap.add_argument("--banco", action="store_true", help="reconferir: reler as memórias do Postgres (provas antigas)")
     ap.add_argument("--analise", type=Path, help="JSON do conferir_g.ps1 analisar (registrar-g)")
+    ap.add_argument("--shell", choices=["aceitavel", "app_errado"],
+                    help="registrar-g: decisão do operador sobre as ações do bot no shell do Windows (acoes_no_shell)")
     ap.add_argument("--repetir-429", type=int, default=2, help="repete a execução que terminou só por 429")
     a = ap.parse_args()
     if a.acao == "autoteste":
@@ -1771,7 +2395,7 @@ async def principal() -> None:
     elif a.acao == "nova-g":
         await nova_g(a.tarefas[0].upper(), a.primeira_rodada)
     elif a.acao == "registrar-g":
-        await registrar_g(a.tarefas[0].upper(), a.primeira_rodada, a.resultado, a.classe, a.prova, a.log_worker, a.analise)
+        await registrar_g(a.tarefas[0].upper(), a.primeira_rodada, a.resultado, a.classe, a.prova, a.log_worker, a.analise, a.shell)
     elif a.acao == "anotar":
         anotar(a.tarefas[0], a.resultado, a.classe, a.nota)
     elif a.acao == "wikipedia":

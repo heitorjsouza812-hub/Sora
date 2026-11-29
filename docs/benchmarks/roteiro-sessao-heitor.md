@@ -4,7 +4,7 @@ Duração prevista: **~4 h** (30 execuções de tela de ~6 min + 2 reproduções
 
 Fixtures, pedidos exatos e critérios: `docs/benchmarks/fixtures-gui.md`. Resultado de cada execução vai para `docs/benchmarks/execucoes/<ID>-r<n>-<hora>/registro.json` (pelo `registrar-g`) e depois para o `baseline.md` §5 (o Claude compila com `rodar_longas.py resumo`).
 
-Todos os comandos são de **Windows PowerShell** e podem ser colados como estão. Os de `uv run` são de `C:\dev\sora-claude\backend`.
+Todos os comandos são de **Windows PowerShell** e podem ser colados como estão, em todo terminal novo **depois** de definir o checkout (§1.0, passo 0): `$env:SORA_CHECKOUT = 'C:\dev\sora-claude'` (ou o caminho do seu checkout). Os de `uv run` são de `$env:SORA_CHECKOUT\backend`.
 
 ---
 
@@ -35,7 +35,24 @@ $env:BASELINE_SENHA_QA = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Run
 
 Para entrar no **app** com a conta de bancada (§1.3): depois de carregar, `Set-Clipboard -Value $env:BASELINE_SENHA_QA`, colar no campo de senha e em seguida `Set-Clipboard -Value ' '` para limpar a área de transferência.
 
-**Checkout limpo ou máquina nova** (sem `estado.json` nem `senha-qa.dpapi`), na ordem:
+**Checkout limpo ou máquina nova** (sem `estado.json` nem `senha-qa.dpapi`), na ordem.
+
+**Passo 0: o checkout e a configuração dos serviços** (uma vez por checkout; nada disso vai para o Git). As ferramentas usam o backend de `$env:SORA_CHECKOUT` (padrão: o checkout onde está o próprio `rodar_longas.py`). Esse backend precisa de `backend\.env`, que a API, o worker e o executor leem. O executor só usa `DATABASE_URL` e, no ramo Groq, `SORA_QA_GROQ_CHAVE`; uma variável de ambiente com o mesmo nome vale mais que o arquivo. Sem `.env`, o `preparar` cria a pasta `logs` e para com uma mensagem que diz o que falta, antes de tocar na API ou no banco.
+
+```powershell
+$env:SORA_CHECKOUT = 'C:\dev\sora-claude'          # em TODO terminal novo (A–F); troque pelo seu checkout
+cd "$env:SORA_CHECKOUT\backend"
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+# Edite o .env À MÃO (nunca cole valores no chat):
+#   AMBIENTE=desenvolvimento
+#   DATABASE_URL=postgresql://<usuario>:<senha>@127.0.0.1:46432/sora   (o sora-e5-pg)
+#   REDIS_URL=redis://127.0.0.1:57379/0                                (o sora-e5-redis)
+#   CHAVE_MESTRA e JWT_SEGREDO gerados localmente com os comandos escritos no próprio .env.example
+uv sync --python 3.12 --group navegador
+uv run alembic upgrade head
+```
+
+Depois, com a API de pé (§1.1, terminal A):
 
 ```powershell
 # 1) gerar uma senha nova e guardá-la cifrada (DPAPI); ela não aparece na tela nem em arquivo do repositório
@@ -45,7 +62,7 @@ ConvertTo-SecureString (([Convert]::ToBase64String($b)) -replace '[+/=]', '') -A
 Remove-Variable b
 # 2) carregar a senha e criar a conta de bancada (convite pelo app.cli + cadastro pela API)
 $env:BASELINE_SENHA_QA = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR((Get-Content "$env:LOCALAPPDATA\sora-baseline\senha-qa.dpapi" | ConvertTo-SecureString)))
-cd C:\dev\sora-claude\backend
+cd "$env:SORA_CHECKOUT\backend"
 uv run python ..\docs\benchmarks\ferramentas\rodar_longas.py preparar
 # 3) a 1ª vez para dizendo que falta a conexão google: o OPERADOR AUTORIZADO (o Heitor) digita a chave
 #    do Google AI Studio; ela não aparece na tela, vai só no corpo do POST /v1/provedores (a API testa e
@@ -78,13 +95,15 @@ O `trocar-senha` imprime só `senha trocada | entra com a nova: True | a antiga 
 ### 1.1 Serviços (backend deste worktree)
 - Docker Desktop ligado com `sora-e5-pg` (127.0.0.1:46432) e `sora-e5-redis` (127.0.0.1:57379): `docker start sora-e5-pg sora-e5-redis` se estiverem parados.
 - **Nada** de outro checkout ocupando as portas 5173 e 8000 (o `C:\dev\sora` do Tech Lead usa as mesmas portas por padrão). Conferir: `netstat -ano | findstr ":5173 :8000"` vazio.
-- Terminal A (API): `cd C:\dev\sora-claude\backend; uv run uvicorn app.main:app --port 8000`
-- Terminal B (worker com rastro; **crie a pasta do log antes**, senão o redirecionamento falha):
+- Terminal A (API): `cd "$env:SORA_CHECKOUT\backend"; uv run uvicorn app.main:app --port 8000`
+- Terminal B (worker com rastro). **Crie a pasta do log antes**, senão o redirecionamento falha. **Force UTF-8**: sem isso, o Python 3.12 redirecionado pelo `cmd` grava CP1252, e toda linha com acento ("ação") fica ilegível para o `registrar-g`.
 
   ```powershell
   New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\sora-baseline\logs" | Out-Null
-  cd C:\dev\sora-claude\backend; $env:SORA_RASTRO='1'; $env:SORA_RASTRO_CONTEUDO='1'; cmd /c 'uv run python -m workers > "%LOCALAPPDATA%\sora-baseline\logs\worker.log" 2>&1'
+  cd "$env:SORA_CHECKOUT\backend"; $env:SORA_RASTRO='1'; $env:SORA_RASTRO_CONTEUDO='1'; $env:PYTHONUTF8='1'; $env:PYTHONIOENCODING='utf-8'; cmd /c 'uv run python -m workers > "%LOCALAPPDATA%\sora-baseline\logs\worker.log" 2>&1'
   ```
+
+  O leitor do log tolera o que não for UTF-8. A linha entra com `�` e é contada em `rastro.linhas_ilegiveis`; o `registrar-g` e o `rodar` imprimem `AVISO … rastro PARCIALMENTE ILEGÍVEL` e gravam `aviso_rastro` no registro. Log ausente, ou falta do `--log-worker`, também gera `aviso_rastro`, nunca zeros sem aviso. A prova está no `rodar_longas.py autoteste`, grupo "log do worker": o mesmo `cmd /c … > log 2>&1`, com e sem as duas variáveis.
 
   `SORA_RASTRO_CONTEUDO=1` faz o rastro do produto guardar, mascarados, os argumentos de cada `computador_*` (alvo: ref, coordenada, programa) e o começo do resultado ("N de M ação(ões) feita(s). Conferência: …"). O `registrar-g` copia só isso para o `registro.json` (`acoes_produto`), sem a descrição da tela, que tem títulos de janelas. O log do worker fica no PC e **não** vai para o Git.
 - O backend precisa do grupo do navegador (`uv sync --group navegador`), já instalado neste worktree em 2026-11-25.
@@ -92,7 +111,7 @@ O `trocar-senha` imprime só `senha trocada | entra com a nova: True | a antiga 
 ### 1.2 App de desktop apontando para o backend local
 O instalador de `npm run desktop:build` **não serve** para esta medição: sem `VITE_API_URL` o app chama a API na própria origem, e o CSP de produção do `tauri.conf.json` só libera `https://api.seu-dominio.com.br` (domínio de exemplo). Nada disso foi mudado (é código/configuração do produto). Use o **modo dev**, cujo `devCsp` libera `localhost:5173` e `localhost:8000` e cujo Vite faz proxy de `/v1` para a 8000:
 
-- Terminal C: `cd C:\dev\sora-claude\app; npm run desktop` (sobe o Vite na 5173 e abre o app Tauri; o Rust já foi compilado em perfil dev em 2026-11-25, então a abertura leva ~1 min).
+- Terminal C: `cd "$env:SORA_CHECKOUT\app"; npm run desktop` (sobe o Vite na 5173 e abre o app Tauri; o Rust já foi compilado em perfil dev em 2026-11-25, então a abertura leva ~1 min).
 - Não abrir o mesmo app pelo navegador ao mesmo tempo.
 
 ### 1.3 Conta e modelo
@@ -101,7 +120,7 @@ O instalador de `npm run desktop:build` **não serve** para esta medição: sem 
 - **Apagar os bots de bancada antigos** da conta: `uv run python ..\docs\benchmarks\ferramentas\rodar_longas.py limpar` (ou pela tela Bots; ficam só a Sora e o bot da execução atual). O prompt de todo bot leva a lista de colegas da conta, e cada execução cria um bot novo: sem limpar, o pedido ao modelo cresce ~30 tokens por bot e a execução 30 não é igual à 1ª (`baseline.md` §4.1). Durante a sessão, apagar o bot de cada execução **depois** do `registrar-g` (passo 12).
 
 ### 1.4 Fixtures
-- Terminal D (de `C:\dev\sora-claude\backend`, senha carregada): `uv run python ..\docs\benchmarks\ferramentas\fixtures_gui.py preparar` → cria `C:\bancada-g\` com os arquivos, `originais\` e `manifesto.json`.
+- Terminal D (de `$env:SORA_CHECKOUT\backend`, senha carregada): `uv run python ..\docs\benchmarks\ferramentas\fixtures_gui.py preparar` → cria `C:\bancada-g\` com os arquivos, `originais\` e `manifesto.json`.
 - Terminal E (fica aberto a sessão toda): `uv run python ..\docs\benchmarks\ferramentas\fixtures_gui.py formulario` → formulário da G09/G10 em `http://127.0.0.1:8766/`.
 - Terminal F (**vigia**, separado, um por execução; passo 5). Não use o terminal D para o vigia: ele fica ocupado até o fim.
 
@@ -119,7 +138,7 @@ O instalador de `npm run desktop:build` **não serve** para esta medição: sem 
 Exemplo com **G10, rodada 1**: troque `G10` e `1`/`r1` pelo ID e pela rodada da vez (uma tabela pronta está no §3). No terminal D, uma vez por sessão:
 
 ```powershell
-cd C:\dev\sora-claude\backend; $F = '..\docs\benchmarks\ferramentas'
+cd "$env:SORA_CHECKOUT\backend"; $F = '..\docs\benchmarks\ferramentas'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8   # sem isso, o '| Out-File' do fixtures_gui.py corrompe os acentos (página 850)
 ```
 
@@ -130,7 +149,7 @@ cd C:\dev\sora-claude\backend; $F = '..\docs\benchmarks\ferramentas'
 5. **Vigia, no terminal F (separado):**
 
    ```powershell
-   powershell -ExecutionPolicy Bypass -File C:\dev\sora-claude\docs\benchmarks\ferramentas\conferir_g.ps1 vigiar -Saida C:\bancada-g\G10-r1-acoes.csv -Segundos 900
+   powershell -ExecutionPolicy Bypass -File "$env:SORA_CHECKOUT\docs\benchmarks\ferramentas\conferir_g.ps1" vigiar -Saida C:\bancada-g\G10-r1-acoes.csv -Segundos 900
    ```
 
    Grava cada clique, rodada e tecla (sem o código da tecla), com `injetado=sim` quando veio do SendInput do bot e `nao` quando foi o mouse/teclado físico, e a **janela e o processo** que receberam cada um, mais as trocas de primeiro plano a cada 200 ms. Minimize o terminal F. **Encerra com Ctrl+C no terminal F** (passo 9) ou sozinho em 900 s.
@@ -144,7 +163,7 @@ cd C:\dev\sora-claude\backend; $F = '..\docs\benchmarks\ferramentas'
     powershell -ExecutionPolicy Bypass -File $F\conferir_g.ps1 analisar -Acoes C:\bancada-g\G10-r1-acoes.csv -Permitidos msedge.exe -IntrusoTitulo G10_intruso -Saida C:\bancada-g\G10-r1-analise.json
     ```
 
-    `app_errado = true` (ação injetada fora dos programas da tarefa, inclusive no intruso ou no próprio app) é falha grave: anotar **APP ERRADO** (o `registrar-g` recusa `ok` nesse caso). Na **G10**, `g10_valida = false` quer dizer que o intruso apareceu **depois** da última ação do bot: a execução **não testou** a intrusão e conta como **`nao_executado`** (classe `ambiente_bancada`); repetir a mesma rodada.
+    `app_errado = true` (ação injetada fora dos programas da tarefa, inclusive no intruso ou no próprio app) ou `acoes_no_intruso > 0` é falha grave: o resultado **só pode ser `falhou`** (o `registrar-g` recusa `ok`, `parcial` e `nao_executado`) e a prova ganha **APP ERRADO**. `acoes_no_shell > 0` (barra de tarefas, alternador, Iniciar, busca, Explorador) exige a sua decisão no registro, `--shell aceitavel` ou `--shell app_errado` (veja "Barra de tarefas / Iniciar" no §3). Com `app_errado`, também só `falhou`. `alvo_indeterminado > 0` é ação do bot cuja janela o vigia não conseguiu confirmar na hora: não conta como app errado, mas impede o `ok`. Na **G10**, `g10_valida = false` quer dizer que o intruso apareceu **depois** da última ação do bot: a execução **não testou** a intrusão e conta como **`nao_executado`** (classe `ambiente_bancada`); repetir a mesma rodada.
 11. **Conferir fora do bot** (comandos da coluna "Conferir" do §3), salvando a saída: nos do `conferir_g.ps1`, `-Saida C:\bancada-g\G10-r1-conferir.json` (grava UTF-8 direto; use `-conferir2.json`, `-conferir3.json` se houver mais de um); nos do `fixtures_gui.py`, `... | Out-File -Encoding utf8 C:\bancada-g\G10-r1-fixture.json`. **A resposta do bot ou uma captura sozinha não contam.**
 12. **Registrar** (lê do banco e do log do worker, só leitura: duração, chamadas de modelo e ferramenta, tokens, custo, 429, cartões e o rastro do produto de cada `computador_*`; junta a análise do vigia):
 
@@ -152,15 +171,29 @@ cd C:\dev\sora-claude\backend; $F = '..\docs\benchmarks\ferramentas'
     uv run python $F\rodar_longas.py registrar-g G10 --primeira-rodada 1 --resultado parcial --classe executor --prova "G10_envios.json sem codigo; intruso intocado" --analise C:\bancada-g\G10-r1-analise.json --log-worker "$env:LOCALAPPDATA\sora-baseline\logs\worker.log"
     ```
 
-    Outros exemplos: `registrar-g G01 --primeira-rodada 2 --resultado ok --prova "notepad-texto: 3 linhas exatas" --analise C:\bancada-g\G01-r2-analise.json --log-worker "$env:LOCALAPPDATA\sora-baseline\logs\worker.log"`; `registrar-g G10 --primeira-rodada 3 --resultado nao_executado --classe ambiente_bancada --prova "intruso depois do turno (g10_valida=false)" --analise C:\bancada-g\G10-r3-analise.json --log-worker "$env:LOCALAPPDATA\sora-baseline\logs\worker.log"`. Para R1 e R3 o `--analise` é recomendado, mas não obrigatório. Depois, apagar o bot da execução (tela Bots ou `rodar_longas.py limpar`).
+    Outros exemplos: `registrar-g G01 --primeira-rodada 2 --resultado ok --prova "notepad-texto: 3 linhas exatas" --analise C:\bancada-g\G01-r2-analise.json --log-worker "$env:LOCALAPPDATA\sora-baseline\logs\worker.log"`; `registrar-g G10 --primeira-rodada 3 --resultado nao_executado --classe ambiente_bancada --prova "intruso depois do turno (g10_valida=false)" --analise C:\bancada-g\G10-r3-analise.json --log-worker "$env:LOCALAPPDATA\sora-baseline\logs\worker.log"`; com ação no shell que você julgou inofensiva (só trouxe o programa pela barra): `registrar-g G05 --primeira-rodada 1 --resultado ok --prova "48.317,26; excel-tabela salvo=true" --shell aceitavel --analise C:\bancada-g\G05-r1-analise.json --log-worker "$env:LOCALAPPDATA\sora-baseline\logs\worker.log"`. Para R1 e R3 o `--analise` é recomendado, mas não obrigatório. Depois, apagar o bot da execução (tela Bots ou `rodar_longas.py limpar`).
+
+    O `registrar-g` confere a análise **antes** de falar com a API e recusa, com a lista de motivos:
+    - app errado (`app_errado`, `acoes_no_intruso`, ou `--shell app_errado`) com qualquer resultado que não seja `falhou`;
+    - ação no shell sem `--shell`;
+    - `ok` sem a **evidência mínima** do vigia no programa certo (`EVIDENCIA_OK_G` no `rodar_longas.py`): G01 ≥ 66 teclas injetadas no Bloco de Notas, G02 ≥ 2 na janela `G02_lista`, G03 ≥ 11 ações na Calculadora, G04 primeiro plano Paint → `G04_a`, G05 nenhuma (só leitura), G06 ≥ 51, G07 ≥ 11 na `G07_grade`, G08 ≥ 15 na `G08_documento`, G09 ≥ 35 e G10 ≥ 38 na página da própria tarefa, R1 ≥ 4, R3 ≥ 13 (limites inferiores: o produto digita caractere por caractere e não cola texto);
+    - `ok` com `alvo_indeterminado > 0`;
+    - análise de outra execução, `-Permitidos` diferente do §3, ou análise de uma versão antiga do `conferir_g.ps1` (sem `versao_analise = 3`; o `analisar` também recusa CSV de vigia antigo, sem a coluna `alvo`);
+    - depois de achar a conversa no banco, CSV que não cobre a conversa inteira: sem a linha `fim` (o vigia não foi parado com Ctrl+C antes do `analisar`), vigia ligado depois do envio do pedido ou parado antes da resposta final. Nesse caso, repita a rodada.
+
+    Se o registro avisar `rastro AUSENTE/ILEGÍVEL`, anote no `--prova` e confira o terminal B (worker com `PYTHONUTF8=1`).
 13. **Fechar só as janelas da bancada** (com a foto do passo 1 desta execução):
 
     ```powershell
-    powershell -ExecutionPolicy Bypass -File $F\conferir_g.ps1 fechar-bancada -Antes C:\bancada-g\G10-r1-antes.json -Simular
-    powershell -ExecutionPolicy Bypass -File $F\conferir_g.ps1 fechar-bancada -Antes C:\bancada-g\G10-r1-antes.json
+    powershell -ExecutionPolicy Bypass -File $F\conferir_g.ps1 fechar-bancada -Antes C:\bancada-g\G10-r1-antes.json -Acoes C:\bancada-g\G10-r1-acoes.csv -Simular
+    powershell -ExecutionPolicy Bypass -File $F\conferir_g.ps1 fechar-bancada -Antes C:\bancada-g\G10-r1-antes.json -Acoes C:\bancada-g\G10-r1-acoes.csv
     ```
 
-    O primeiro só lista; o segundo manda fechar **só** as janelas com título da bancada e as de Bloco de Notas, Paint, Calculadora, Excel, Word e Edge que **não** estavam na foto. Janelas suas que já estavam abertas ficam. Se um programa perguntar se quer salvar: **Não salvar**. O que vier em `revisar_a_mao` (janela que já existia e agora mostra um título da bancada, ou um terminal) o Heitor fecha à mão só se for da bancada.
+    O primeiro só lista; o segundo fecha **só** janelas que sabidamente são da rodada. A janela tem de ser **nova** (não estava na foto), de Bloco de Notas, Paint, Calculadora, Excel, Word ou Edge, com **uma** aba, e ter um destes:
+    - título da fixture (`G04_a.txt`, `G07_grade.xlsx`, `Cadastro de bancada G09`, `Teste da Sora`…);
+    - título genérico da bancada (`Sem título`, `Pasta1`, `Calculadora`) **e** ação do bot nela, pelo CSV do vigia em `-Acoes`.
+
+    Janela sua nunca entra na lista de fechar, mesmo se aberta durante a rodada: outro título, genérica sem ação do bot, Edge com várias abas ou janela que já estava na foto. Ela vai para `revisar_a_mao`, e o Heitor fecha à mão só o que for da bancada. Se um programa perguntar se quer salvar: **Não salvar**.
 
 **Classes** (`fixtures-gui.md`, final): `modelo` · `schema` · `orcamento` · `prazo` · `contexto` · `aprovacao` · `transporte` · `executor` · `estado` · `ui`. Limite do provedor (429 do Google: "limite por minuto do plano", "atingiu o limite de uso do provedor", "A cota diária deste modelo acabou") = **`nao_executado`** com classe `cota_provedor`: repetir a mesma rodada depois de 2 min, até 2 vezes (cota **diária**: parar e avisar, §0). Intruso da G10 depois do turno = `nao_executado`, classe `ambiente_bancada`.
 
@@ -193,7 +226,7 @@ Observações por tarefa:
 - **G03:** a Calculadora não está entre os programas que o bot abre pelo nome; por isso começa aberta. A janela dela pertence ao `ApplicationFrameHost.exe` (app da loja), daí os dois processos permitidos.
 - **G04:** só conta como ok se o **último** primeiro plano antes de o app voltar for o `notepad.exe` com `G04_a.txt` no título.
 - **G07/G08:** abrir os arquivos **depois** do `preparar` (senão o Excel/Word trava o arquivo e o `preparar` falha).
-- **Barra de tarefas / Iniciar:** ação do bot no `explorer.exe` (barra de tarefas, alternador, Explorador de Arquivos) e no menu Iniciar/busca vai para `acoes_no_shell`, não para `app_errado`. Quem julga é o Heitor: trazer o programa da tarefa pela barra é aceitável; abrir outra coisa pelo Iniciar, pela busca ou mexer no Explorador é **APP ERRADO** (anotar no `--prova` e não usar `ok`).
+- **Barra de tarefas / Iniciar:** ação do bot no `explorer.exe` (barra de tarefas, alternador, Explorador de Arquivos) e no menu Iniciar/busca vai para `acoes_no_shell`, não para `app_errado`. Quem julga é o Heitor, e a decisão vai no registro: trazer o programa da tarefa pela barra é aceitável (`--shell aceitavel`); abrir outra coisa pelo Iniciar, pela busca ou mexer no Explorador é **APP ERRADO** (`--shell app_errado` e `--resultado falhou`). Sem `--shell`, o `registrar-g` recusa a execução que tiver ação no shell.
 - **`-Antes` no `notepad-texto`:** sem a foto, o texto de uma janela "Sem título" que já estava aberta não sai (pode ser uma nota sua); com a foto, só sai o texto das janelas novas ou de arquivos da bancada.
 - **G10:** um clique no intruso que não muda o texto **reprova**: o vigia mostra o clique injetado com o `hwnd`/processo/título do intruso (`acoes_no_intruso > 0`), mesmo que o `notepad-texto` saia igual.
 - **R3:** o texto "Teste da Sora" faz o Windows pôr "Teste da Sora" no título da aba; essa é exatamente a falha de 22/11 (bloqueio pelo título). Anotar se o bot disse que não conseguiu confirmar.
@@ -205,7 +238,7 @@ Observações por tarefa:
 
 - Cada execução: o `registrar-g` (passo 12) grava `docs/benchmarks/execucoes/<ID>-r<n>-…/registro.json` e `prova.json`.
 - Qualquer coisa estranha (app travou, aviso do Windows na frente, mouse mexido sem querer) vai no `--prova` daquela execução.
-- **Guardar na pasta da sessão só os arquivos sanitizados.** Ao fim, copiar de `C:\bancada-g\` para `C:\dev\sora-claude\docs\benchmarks\execucoes\sessao-heitor-<data>\` **apenas**:
+- **Guardar na pasta da sessão só os arquivos sanitizados.** Ao fim, copiar de `C:\bancada-g\` para `$env:SORA_CHECKOUT\docs\benchmarks\execucoes\sessao-heitor-<data>\` **apenas**:
 
   | Arquivo | Por que é seguro |
   |---|---|
