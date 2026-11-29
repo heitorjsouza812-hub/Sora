@@ -40,7 +40,8 @@ describe('components/base', () => {
     render(<Tooltip conteudo="Ajuda rápida"><button type="button">Ajuda</button></Tooltip>);
 
     await user.tab();
-    expect(screen.getByRole('tooltip')).toHaveTextContent('Ajuda rápida');
+    // o foco abre por setTimeout(0): espera o balão aparecer
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Ajuda rápida');
 
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
