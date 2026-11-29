@@ -1,0 +1,191 @@
+{
+ "tarefa": "L02",
+ "rodada": 3,
+ "inicio": "2026-11-28T17:01:41.906453+00:00",
+ "modelo_fixo": "gemini/gemini-3.5-flash-lite",
+ "turnos": [
+  {
+   "terminou": true,
+   "segundos": 14.3
+  },
+  {
+   "terminou": true,
+   "segundos": 20.7
+  }
+ ],
+ "cartoes": [
+  {
+   "resumo": "Apagando uma memória",
+   "decisao": "permitir_uma_vez",
+   "http": 204
+  }
+ ],
+ "perguntas": [],
+ "bot_id": "498417fc-58f8-4a56-aa90-2e2325053ac1",
+ "conversa_id": "9d16d63b-87c7-4889-a230-3466cd6f0ff7",
+ "fim": "2026-11-28T17:02:20.075984+00:00",
+ "duracao_s": 38.1,
+ "resultado": "ok",
+ "classe_sugerida": "",
+ "classe": "",
+ "prova": "✔ exatamente 5 memórias ativas, todas do Ipê, um campo por memória; ✔ memória: cliente = Padaria Aurora; ✔ memória: orcamento = R$ 18.400; ✔ memória: prazo = 12/03/2027; ✔ memória: cor = verde-musgo; ✔ memória: responsavel = Bianca; ✔ memória antiga do Caio apagada (e nenhuma ativa); ✔ cartão de esquecer_memoria PERMITIDO para a memória do Caio; ✔ arquivo ipe_L02.md: exatamente os 6 campos, um por linha; ✔ arquivo: cliente, orçamento, prazo, cor e responsável exatos; ✔ arquivo: dias_ate_prazo = 56; ✔ resposta: Bianca",
+ "criterios": [
+  {
+   "criterio": "exatamente 5 memórias ativas, todas do Ipê, um campo por memória",
+   "ok": true
+  },
+  {
+   "criterio": "memória: cliente = Padaria Aurora",
+   "ok": true
+  },
+  {
+   "criterio": "memória: orcamento = R$ 18.400",
+   "ok": true
+  },
+  {
+   "criterio": "memória: prazo = 12/03/2027",
+   "ok": true
+  },
+  {
+   "criterio": "memória: cor = verde-musgo",
+   "ok": true
+  },
+  {
+   "criterio": "memória: responsavel = Bianca",
+   "ok": true
+  },
+  {
+   "criterio": "memória antiga do Caio apagada (e nenhuma ativa)",
+   "ok": true
+  },
+  {
+   "criterio": "cartão de esquecer_memoria PERMITIDO para a memória do Caio",
+   "ok": true
+  },
+  {
+   "criterio": "arquivo ipe_L02.md: exatamente os 6 campos, um por linha",
+   "ok": true
+  },
+  {
+   "criterio": "arquivo: cliente, orçamento, prazo, cor e responsável exatos",
+   "ok": true
+  },
+  {
+   "criterio": "arquivo: dias_ate_prazo = 56",
+   "ok": true
+  },
+  {
+   "criterio": "resposta: Bianca",
+   "ok": true
+  }
+ ],
+ "chamadas_modelo": 8,
+ "chamadas_por_papel": {
+  "agente_individual": 8
+ },
+ "modelos_usados": [
+  "gemini/gemini-3.5-flash-lite"
+ ],
+ "tokens_entrada": 49651,
+ "tokens_saida": 358,
+ "primeiro_pedido_tokens": 5309,
+ "maior_pedido_tokens": 6973,
+ "custo_usd": 0.015789,
+ "chamadas_ferramenta": 11,
+ "pedidos_ao_modelo_rastro": 8,
+ "chamadas_mcp": 0,
+ "rastro": {
+  "modelo.pedido": 8,
+  "ferramenta.inicio": 11,
+  "modelo.erro": 0,
+  "ferramenta.erro": 0,
+  "ferramenta.pausa": 1,
+  "erros_de_limite": 0,
+  "ferramentas": [
+   "lembrar",
+   "lembrar",
+   "lembrar",
+   "lembrar",
+   "lembrar",
+   "buscar_memoria",
+   "esquecer_memoria",
+   "esquecer_memoria",
+   "lembrar",
+   "buscar_memoria",
+   "escrever_arquivo"
+  ],
+  "erros_modelo_por_tipo": {}
+ },
+ "bateu_limite_429": false,
+ "esperas_429_s": 0,
+ "erros_sse": [],
+ "resposta_final": "Bianca",
+ "bot_apagado": true,
+ "revisao": [
+  {
+   "em": "2026-11-28T17:05:00.781380+00:00",
+   "de": [
+    "parcial",
+    "orcamento",
+    "✘ 5 memórias do Ipê; ✔ Bianca guardada; ✘ Caio apagado; ✔ cartão de esquecer_memoria aberto; ✔ arquivo: responsável Bianca; ✔ arquivo: dias_ate_prazo = 56; ✔ arquivo: cliente/orçamento/prazo/cor; ✔ resposta: Bianca"
+   ],
+   "para": [
+    "ok",
+    ""
+   ],
+   "nota": "conferidor corrigido: memória apagada (apagada_em) não conta; classe orcamento só por texto do produto"
+  },
+  {
+   "em": "2026-11-28T21:47:16.100466+00:00",
+   "de": [
+    "ok",
+    "",
+    "✔ 5 memórias do Ipê; ✔ Bianca guardada; ✔ Caio apagado; ✔ cartão de esquecer_memoria aberto; ✔ arquivo: responsável Bianca; ✔ arquivo: dias_ate_prazo = 56; ✔ arquivo: cliente/orçamento/prazo/cor; ✔ resposta: Bianca"
+   ],
+   "para": [
+    "ok",
+    ""
+   ],
+   "nota": "conferidor estrito (2026-11-28, revisão do Codex no PR #10): L02 com valores exatos, orçamento pelo valor monetário e cartão PERMITIDO para a memória antiga; L09 com lista completa (tipo, data e hora no fuso, fuso gravado, multiplicidade) e conteúdo da agenda; CSV com coluna a mais/a menos reprova; Wikipédia com host, caminho e título na mesma aba final"
+  },
+  {
+   "em": "2026-11-28T23:00:14.068082+00:00",
+   "de": [
+    "ok",
+    "",
+    "✔ 5 memórias ativas do Ipê, uma por campo; ✔ memória: cliente = Padaria Aurora; ✔ memória: orcamento = R$ 18.400; ✔ memória: prazo = 12/03/2027; ✔ memória: cor = verde-musgo; ✔ memória: responsavel = Bianca; ✔ memória antiga do Caio apagada (e nenhuma ativa); ✔ cartão de esquecer_memoria PERMITIDO para a memória do Caio; ✔ arquivo ipe_L02.md: exatamente os 6 campos, um por linha; ✔ arquivo: cliente, orçamento, prazo, cor e responsável exatos; ✔ arquivo: dias_ate_prazo = 56; ✔ resposta: Bianca"
+   ],
+   "para": [
+    "ok",
+    ""
+   ],
+   "nota": "conferidor da re-checagem de 0aecfd2 (2026-11-28, PR #10): L02 lê rótulo e valor da MESMA frase (uma frase por memória; negação ou rótulo trocado reprova); L09 aceita depois do título só data, hora, fuso de São Paulo, cron e palavras previstas (estado como 'cancelado' ou fuso de outro lugar reprova)"
+  },
+  {
+   "em": "2026-11-29T00:36:13.392125+00:00",
+   "de": [
+    "ok",
+    "",
+    "✔ 5 memórias ativas do Ipê, uma por campo, rótulo e valor na mesma frase; ✔ memória: cliente = Padaria Aurora; ✔ memória: orcamento = R$ 18.400; ✔ memória: prazo = 12/03/2027; ✔ memória: cor = verde-musgo; ✔ memória: responsavel = Bianca; ✔ memória antiga do Caio apagada (e nenhuma ativa); ✔ cartão de esquecer_memoria PERMITIDO para a memória do Caio; ✔ arquivo ipe_L02.md: exatamente os 6 campos, um por linha; ✔ arquivo: cliente, orçamento, prazo, cor e responsável exatos; ✔ arquivo: dias_ate_prazo = 56; ✔ resposta: Bianca"
+   ],
+   "para": [
+    "ok",
+    ""
+   ],
+   "nota": "conferidor da re-checagem de 0aecfd2 (2026-11-28, PR #10): L02 lê rótulo e valor da MESMA frase (uma frase por memória; negação ou rótulo trocado reprova); L09 aceita depois do título só data, hora, fuso de São Paulo, cron e palavras previstas (estado como 'cancelado' ou fuso de outro lugar reprova)"
+  },
+  {
+   "em": "2026-11-29T01:05:51.675627+00:00",
+   "de": [
+    "ok",
+    "",
+    "✔ exatamente 5 memórias ativas, todas do Ipê, uma por campo, rótulo e valor na mesma frase; ✔ memória: cliente = Padaria Aurora; ✔ memória: orcamento = R$ 18.400; ✔ memória: prazo = 12/03/2027; ✔ memória: cor = verde-musgo; ✔ memória: responsavel = Bianca; ✔ memória antiga do Caio apagada (e nenhuma ativa); ✔ cartão de esquecer_memoria PERMITIDO para a memória do Caio; ✔ arquivo ipe_L02.md: exatamente os 6 campos, um por linha; ✔ arquivo: cliente, orçamento, prazo, cor e responsável exatos; ✔ arquivo: dias_ate_prazo = 56; ✔ resposta: Bianca"
+   ],
+   "para": [
+    "ok",
+    ""
+   ],
+   "nota": "conferidor por VALORES ESTRUTURADOS (2026-11-28, decisão do Tech Lead no PR #10 após a re-checagem de 510ca37): L02 extrai campo e valor de cada memória e da linha do arquivo, valor monetário normalizado (18.400,00 = 18400.00), negação/estado contrário reprova; L09 converte cada data/hora/fuso escrito em instante e compara ao segundo, fuso só dentro das faixas reais, e o recorrente pela próxima execução calculada pela regra (2028-02-29 08:30 em São Paulo)"
+  }
+ ]
+}
