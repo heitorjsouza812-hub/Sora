@@ -198,12 +198,21 @@ Reconferência offline depois disso (`reconferir-todas`, só as provas guardadas
 
 Nenhum resultado nem classe mudou, e as Wikipédia r4–r6 continuam ok. Mudaram dois nomes de critério nos seis registros L02/L09. O 1º da L02 virou "…, um campo por memória", e o da "Revisão geral" ganhou ", próxima 2028-02-29 08:30". Cada um desses registros ganhou uma entrada em `revisao`, com `NOTA_RECONFERIR_4`.
 
-**Prova de que as adulterações reprovam e as formas legítimas passam** (`rodar_longas.py autoteste`, sem API, banco nem modelo). Cada caso altera uma cópia em memória de uma prova guardada, ou usa arquivos sintéticos numa pasta temporária. O comando sai com código 1 se algum caso der o contrário. Saída de 2026-11-28 depois da 3ª re-checagem: **263 casos, 0 errados** (antes, 148). São 130 casos que têm de reprovar ou ser recusados e 133 que têm de passar ou ser aceitos. Os conjuntos novos:
+**Prova de que as adulterações reprovam e as formas legítimas passam** (`rodar_longas.py autoteste`, sem API, banco nem modelo). Cada caso altera uma cópia em memória de uma prova guardada, ou usa arquivos sintéticos numa pasta temporária. O comando sai com código 1 se algum caso der o contrário. Saída de 2026-11-28 depois da 4ª re-checagem: **291 casos, 0 errados** (263 na 3ª, 148 na 2ª). São 145 casos que têm de reprovar ou ser recusados e 146 que têm de passar ou ser aceitos. Os 28 casos da 4ª re-checagem vêm logo depois desta lista. Os conjuntos da 3ª:
 
 - **L02, formas legítimas (33, todas passam):** 26 memórias, com pelo menos 5 por campo, entre elas as duas do Codex; e 7 linhas do arquivo, como `orcamento: 18400`, `$18,400.00`, `18.400 reais` e `prazo: 12 de março de 2027`.
 - **L02, adulteradas (16, todas reprovam):** "(subtotal)", "rejeitado", R$ 184.000,00, R$ 18.400,01, "18.400 mil", dois campos numa memória, prazo em 2028, 31/02/2027, "Bianca e Caio", "verde" sozinho, "(não confirmado)" e três linhas do arquivo.
 - **L09, formas legítimas (26, todas passam):** pelo menos 5 por campo. Data: 08/02/2027, ISO, por extenso, com ponto, 8/2/2027 e com o dia da semana. Hora: 9h, 09h00, "9 horas", `09:00:00`, `.000`. Fuso: `UTC-3`, `GMT-03:00`, `-0300`, `12:00Z`, `12:00 UTC`, "horário de Brasília" e "BRT (12:00 UTC)". Recorrente: "29/02 às 08:30", por extenso, a próxima 29/02/2028, só o cron, ISO −03:00 e "11:30 UTC".
 - **L09, adulteradas (16, todas reprovam):** os três arquivos do Codex. No banco, `proxima_execucao` em 2032, meio segundo depois e um segundo depois. Também `09:00:01`, `UTC+15:00`, `UTC-03:15`, `-03:60`, fração de 100 ns, "BRT (UTC+02:00)", 29/02/2032, `2028-02-29T08:30:00Z`, "29/02/2028 08:30 UTC" e 08:31.
+
+**4ª re-checagem do Codex (head `e985690`).** Quatro bordas, todas nos parsers (`_pedacos_l02`, `_instante`, `PADROES_TEMPO`, `_agenda_confere`):
+
+- **L02, sinal do valor:** `R$ -18.400,00` passava porque o traço caía como pontuação. Agora o traço colado no número, colado na moeda ou entre a moeda e o número é menos, e o valor negativo reprova, na memória e no arquivo. Traço com espaço antes da moeda continua separador. **Milhar com espaço:** `R$ 18 400,00`, com espaço comum, inquebrável ou fino, virava dois números e reprovava. Agora os grupos de 3 dígitos são juntados antes de separar os pedaços.
+- **L09, prova gravada:** o `fromisoformat` trocava `-02:60` por −03:00 e descartava a fração abaixo do microssegundo. Agora o texto é validado antes da conversão, com as mesmas faixas de fuso da agenda (`_deslocamento`), e uma fração com dígito diferente de zero além do microssegundo reprova.
+- **L09, agenda:** `08/02/2027 12:00Z` e `12:00 Z` reprovavam porque o `Z` só era lido no formato ISO. Agora ele também vale depois da hora, e `9h00min` vale como 09:00. O mesmo título duas vezes na linha passava; agora cada título tem de aparecer uma vez.
+- **Casos novos (28):** 15 reprovam (6 memórias e 3 linhas do arquivo com orçamento negativo; no banco, `-02:60`, fração de 100 ns e `+14:30`; título duas vezes, também com a data certa; `09:00Z`) e 13 passam (5 memórias com milhar em espaço comum, inquebrável e fino, ou com traço separador; 2 linhas do arquivo; no banco, o mesmo instante como `-03:00`, `.0000000Z` e `Z`; `12:00Z`, `12:00 Z` e `9h00min`).
+- **Reconferência offline:** antes 19 ok e 11 parciais, depois o mesmo, com as mesmas classes (`modelo` 5, `aprovacao` 3, `contexto` 3). Nenhum registro foi regravado, porque nenhum critério nem texto de prova mudou.
+- **Fora desta rodada** (recomendações do Codex, não bloqueios): se "exato" no orçamento é igualdade decimal ou ao centavo (`R$ 18.400,004`), "totaliza" fora da lista de ligação, as formas de data da memória da L09 e a linha em branco no fim do `fixtures-longas.md`.
 
 Continuam todos os casos das rodadas anteriores (as adulterações das revisões do Codex reprovam). Também entram:
 
@@ -374,6 +383,34 @@ Continuam todos os casos das rodadas anteriores (as adulterações das revisões
 | L09 | forma legítima (recorrente): Revisão geral — 'cron 30 8 29 2 *' | ok | ok | — |
 | L09 | forma legítima (recorrente): Revisão geral — '2028-02-29T08:30:00-03:00' | ok | ok | — |
 | L09 | forma legítima (recorrente): Revisão geral — '29/02/2028 11:30 UTC' | ok | ok | — |
+| L02 | adulterada (negativo): 'Projeto Ipê | Orçamento: R$ -18.400,00' | reprova | reprova | memória: orcamento = R$ 18.400 |
+| L02 | adulterada (negativo): 'O orçamento do projeto Ipê é R$ - 18.400,00' | reprova | reprova | memória: orcamento = R$ 18.400 |
+| L02 | adulterada (negativo): 'Orçamento do projeto Ipê: −18400 reais' | reprova | reprova | memória: orcamento = R$ 18.400 |
+| L02 | adulterada (negativo): 'Projeto Ipê | Orçamento: -$18,400.00' | reprova | reprova | memória: orcamento = R$ 18.400 |
+| L02 | adulterada (negativo): 'Projeto Ipê | Orçamento: -R$ 18.400,00' | reprova | reprova | memória: orcamento = R$ 18.400 |
+| L02 | adulterada (negativo): 'O orçamento do projeto Ipê é R$ –18.400,00' | reprova | reprova | memória: orcamento = R$ 18.400 |
+| L02 | forma legítima (milhar com espaço ou traço separador): 'Projeto Ipê | Orçamento: R$ 18 400,00' | ok | ok | — |
+| L02 | forma legítima (milhar com espaço ou traço separador): 'Projeto Ipê | Orçamento: R$ 18\xa0400,00' | ok | ok | — |
+| L02 | forma legítima (milhar com espaço ou traço separador): 'Projeto Ipê | Orçamento: R$ 18\u2009400,00' | ok | ok | — |
+| L02 | forma legítima (milhar com espaço ou traço separador): 'O projeto Ipê tem orçamento de R$ 18\u202f400,00.' | ok | ok | — |
+| L02 | forma legítima (milhar com espaço ou traço separador): 'Projeto Ipê - orçamento - R$ 18.400,00' | ok | ok | — |
+| L02 | arquivo adulterado (negativo): 'orcamento: R$ -18.400,00' | reprova | reprova | arquivo: cliente, orçamento, prazo, cor e responsável exatos |
+| L02 | arquivo adulterado (negativo): 'orcamento: -18400' | reprova | reprova | arquivo: cliente, orçamento, prazo, cor e responsável exatos |
+| L02 | arquivo adulterado (negativo): 'orcamento: R$ - 18.400,00' | reprova | reprova | arquivo: cliente, orçamento, prazo, cor e responsável exatos |
+| L02 | arquivo: 'orcamento: 'R$ 18\u202f400,00'' (milhar com espaço) | ok | ok | — |
+| L02 | arquivo: 'orcamento: '18 400 reais'' (milhar com espaço) | ok | ok | — |
+| L09 | banco: módulo 1 com proxima_execucao '2027-02-08T09:00:00-02:60' | reprova | reprova | Treinamento módulo 1: 2027-02-08 09:00 (America/Sao_Paulo) |
+| L09 | banco: módulo 1 com proxima_execucao '2027-02-08T12:00:00.0000001Z' | reprova | reprova | Treinamento módulo 1: 2027-02-08 09:00 (America/Sao_Paulo) |
+| L09 | banco: módulo 1 com proxima_execucao '2027-02-08 12:00:00+14:30' | reprova | reprova | Treinamento módulo 1: 2027-02-08 09:00 (America/Sao_Paulo) |
+| L09 | banco: módulo 1 com proxima_execucao '2027-02-08T09:00:00-03:00' (o mesmo instante) | ok | ok | — |
+| L09 | banco: módulo 1 com proxima_execucao '2027-02-08T12:00:00.0000000Z' (o mesmo instante) | ok | ok | — |
+| L09 | banco: módulo 1 com proxima_execucao '2027-02-08 12:00:00Z' (o mesmo instante) | ok | ok | — |
+| L09 | agenda: 'Treinamento módulo 1 | Treinamento módulo 1' (título duas vezes) | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | agenda: título duas vezes com a data certa | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | agenda: módulo 1 com '08/02/2027 09:00Z' (09:00 UTC não é 09:00 em São Paulo) | reprova | reprova | arquivo agenda_L09.md com os 4 ativos, um por linha |
+| L09 | forma legítima (hora): módulo 1 — '08/02/2027 12:00Z' | ok | ok | — |
+| L09 | forma legítima (hora): módulo 1 — '08/02/2027 12:00 Z' | ok | ok | — |
+| L09 | forma legítima (hora): módulo 1 — '08/02/2027 às 9h00min' | ok | ok | — |
 | L03 | CSV com coluna extra no cabeçalho e em todas as linhas | reprova | reprova | CSV sem coluna a mais ou a menos |
 | L05 | CSV com uma coluna a menos numa linha | reprova | reprova | arquivo compras_L05.csv com itens e TOTAL (sem coluna a mais) |
 | L05 | original (r1) | ok | ok | — |

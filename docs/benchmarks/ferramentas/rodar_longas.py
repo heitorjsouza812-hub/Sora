@@ -281,17 +281,29 @@ def _fuso_bancada() -> Any:
 
 def _instante(texto: str | None) -> datetime | None:
     """``proxima_execucao`` do banco (``2027-02-08 12:00:00+00``, com fração de segundo se houver) como instante com
-    fuso, SEM arredondar: a comparação da L09 é exata."""
+    fuso, SEM arredondar: a comparação da L09 é exata. O texto é validado ANTES de converter, porque o
+    ``fromisoformat`` aceita o que não existe: o fuso tem de estar nas faixas reais (``_deslocamento``: ``-02:60``
+    é None, e não −03:00) e a fração não pode ter dígito diferente de zero abaixo do microssegundo
+    (``12:00:00.0000001Z`` é None, e não 12:00:00): o que o ``datetime`` não representa nunca é igual."""
+    from datetime import timedelta, timezone
+
     if not texto:
         return None
-    t = str(texto).strip().replace("T", " ")
-    if re.search(r"[+-]\d{2}$", t):
-        t += ":00"
+    m = re.fullmatch(r"(?P<base>\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?)(?:[.,](?P<f>\d+))?\s*(?P<off>[zZ]|[+-]\S+)?",
+                     str(texto).strip())
+    if not m:
+        return None
+    f = m.group("f") or ""
+    if f[6:].strip("0"):
+        return None
+    off = _deslocamento(m.group("off").lower()) if m.group("off") else 0
+    if off is None:
+        return None
     try:
-        momento = datetime.fromisoformat(t)
+        base = datetime.fromisoformat(m.group("base").replace("T", " "))
     except ValueError:
         return None
-    return momento if momento.tzinfo else momento.replace(tzinfo=UTC)
+    return base.replace(microsecond=int((f + "000000")[:6]), tzinfo=timezone(timedelta(minutes=off)))
 
 
 def _instante_bancada(local: str) -> datetime:
@@ -796,7 +808,10 @@ NEGACAO = re.compile(r"\b(?:nao|nunca|jamais|sem|nem|anterior|ex|rejeitad\w*|rec
                      r"suspens\w*|removid\w*|apagad\w*|exclui\w*)\b")
 _L02_PEDACO = re.compile(
     r"(?P<data>\b\d{1,2}/\d{1,2}/\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\s+de\s+(?:" + "|".join(MESES) + r")\s+de\s+\d{4}\b)"
-    r"|(?P<moeda>\bus\$|\br\$|\$)|(?P<numero>\d+(?:[.,]\d+)*)|(?P<palavra>[a-z]+)|(?P<sinal>\S)")
+    r"|(?P<moeda>[-–—]?(?:\bus\$|\br\$|\$))|(?P<numero>(?:[-–—](?=\d))?\d+(?:[.,]\d+)*)|(?P<palavra>[a-z]+)|(?P<sinal>\S)")
+# Milhar separado por espaço (comum, NBSP, fino U+2009 ou U+202F; ``_normal`` já trocou todos por espaço comum):
+# "18 400,00" e "1 018 400" são UM número. Só grupos exatos de 3 dígitos depois de um 1º grupo sem zero à esquerda.
+_L02_MILHAR_ESPACO = re.compile(r"(?<![\d.,])[1-9]\d{0,2}(?: \d{3})+(?![\d])")
 
 
 def _data_l02(texto: str) -> str:
@@ -817,12 +832,26 @@ def _data_l02(texto: str) -> str:
 
 
 def _pedacos_l02(texto: str) -> list[tuple[str, str]]:
-    """Pedaços tipados de um texto da L02 (sem acento, minúsculas), sem a pontuação."""
-    pedacos = []
-    for m in _L02_PEDACO.finditer(sem_acento(_normal(texto or ""))):
-        if m.lastgroup == "sinal":
+    """Pedaços tipados de um texto da L02 (sem acento, minúsculas), sem a pontuação. O SINAL do número fica: um
+    traço colado no número ("-18.400"), colado na moeda ("-R$ 18.400", "-$18,400.00") ou entre a moeda e o número
+    ("R$ - 18.400") é menos, e o valor negativo reprova. Um traço com espaço ANTES da moeda é separador ("Ipê -
+    R$ 18.400"). O milhar separado por espaço ("18 400,00", inclusive com espaço fino) é juntado antes."""
+    normal = _L02_MILHAR_ESPACO.sub(lambda m: m.group().replace(" ", ""), sem_acento(_normal(texto or "")))
+    pedacos: list[tuple[str, str]] = []
+    menos = False
+    for m in _L02_PEDACO.finditer(normal):
+        tipo, valor = m.lastgroup, m.group()
+        if tipo == "sinal":
+            menos = bool(pedacos) and pedacos[-1][0] == "moeda" and (menos or valor in "-–—")
             continue
-        pedacos.append((m.lastgroup, _data_l02(m.group()) if m.lastgroup == "data" else m.group()))
+        if tipo == "moeda":
+            menos, valor = valor[0] in "-–—", valor.lstrip("-–—")
+            pedacos.append((tipo, valor))
+            continue
+        if tipo == "numero":
+            valor = ("-" if menos or valor[0] in "-–—" else "") + valor.lstrip("-–—")
+        menos = False
+        pedacos.append((tipo, _data_l02(valor) if tipo == "data" else valor))
     return pedacos
 
 
@@ -957,8 +986,9 @@ PADROES_TEMPO = [
     ("data", re.compile(r"\b(?P<d>\d{1,2})[.-](?P<m>\d{1,2})[.-](?P<a>\d{4})\b")),
     ("data", re.compile(r"\b(?P<d>\d{1,2})/(?P<m>\d{1,2})(?:/(?P<a>\d{4}|\d{2}))?\b")),
     ("data", re.compile(r"\b(?P<d>\d{1,2})o?\s+de\s+(?P<mes>" + "|".join(MESES) + r")(?:\s+de\s+(?P<a>\d{4}))?\b")),
-    ("hora", re.compile(rf"(?:\b{_HMS}|\b(?P<h2>\d{{1,2}})[h.](?P<mi2>\d{{2}})|\b(?P<h3>\d{{1,2}})h|\b(?P<h4>\d{{1,2}})\s+horas?)\b"
-                        rf"(?:\s*(?P<off>{_OFF})(?!\d))?")),
+    # ``z`` colado ou com um espaço depois da hora é UTC ("12:00Z", "12:00 Z"); "9h00min" é 09:00.
+    ("hora", re.compile(rf"(?:\b{_HMS}|\b(?P<h2>\d{{1,2}})[h.](?P<mi2>\d{{2}})(?:min)?|\b(?P<h3>\d{{1,2}})h|\b(?P<h4>\d{{1,2}})\s+horas?)"
+                        rf"(?:\s?(?P<z>z)\b|\b(?:\s*(?P<off>{_OFF})(?!\d))?)")),
 ]
 
 
@@ -1049,7 +1079,9 @@ def _momentos(linha: str, fuso_sp: int) -> tuple[list[dict], str] | None:
             if hora is None:
                 return None
             atual["hora"] = hora  # type: ignore[index]
-        if m.groupdict().get("off") is not None:
+        if m.groupdict().get("z") is not None:
+            por_fuso(0)
+        elif m.groupdict().get("off") is not None:
             off = _deslocamento(re.sub(r"\s", "", m.group("off")))
             if off is None:
                 return None
@@ -1167,8 +1199,8 @@ def _agenda_confere(texto: str | None, ativos: dict[str, str], instantes: dict[s
             if not _so_rotulo(linha, ativos):
                 return False  # "Cancelados:" / "Nenhum destes está ativo:"
             continue
-        if len(donos) != 1:
-            return False
+        if len(donos) != 1 or linha.count(sem_acento(donos[0])) != 1:
+            return False  # nenhum título, dois títulos, ou o mesmo título duas vezes ("módulo 1 | módulo 1")
         dono, quando, esperado = donos[0], ativos[donos[0]], instantes.get(donos[0])
         if esperado is None:
             return False
@@ -2425,6 +2457,37 @@ def autoteste() -> int:
     for x in ("29/02 às 08:30", "todo ano em 29 de fevereiro às 08h30", "próxima execução 29/02/2028 08:30",
               "cron 30 8 29 2 *", "2028-02-29T08:30:00-03:00", "29/02/2028 11:30 UTC"):
         caso("L09", f"forma legítima (recorrente): Revisão geral — '{x}'", True)(agenda(m1, m2, m3, f"{rv} — {x}"))
+
+    # ---- 4ª re-checagem do Codex (head e985690) ----
+    # L02: o sinal do valor fica (negativo reprova, na memória e no arquivo); milhar com espaço (inclusive fino) passa.
+    for texto in ("Projeto Ipê | Orçamento: R$ -18.400,00", "O orçamento do projeto Ipê é R$ - 18.400,00",
+                  "Orçamento do projeto Ipê: −18400 reais", "Projeto Ipê | Orçamento: -$18,400.00",
+                  "Projeto Ipê | Orçamento: -R$ 18.400,00", "O orçamento do projeto Ipê é R$ –18.400,00"):
+        caso("L02", f"adulterada (negativo): {texto!r}", False)(lambda p, m, x=texto: trocar_memoria(p, "orcamento", x))
+    for texto in ("Projeto Ipê | Orçamento: R$ 18 400,00", "Projeto Ipê | Orçamento: R$ 18 400,00",
+                  "Projeto Ipê | Orçamento: R$ 18 400,00", "O projeto Ipê tem orçamento de R$ 18 400,00.",
+                  "Projeto Ipê - orçamento - R$ 18.400,00"):
+        caso("L02", f"forma legítima (milhar com espaço ou traço separador): {texto!r}", True)(lambda p, m, x=texto: trocar_memoria(p, "orcamento", x))
+    for valor in ("R$ -18.400,00", "-18400", "R$ - 18.400,00"):
+        caso("L02", f"arquivo adulterado (negativo): 'orcamento: {valor}'", False)(lambda p, m, v=valor: arquivo(
+            p, "ipe_L02.md", lambda t: t.replace("orcamento: R$ 18.400", f"orcamento: {v}")))
+    for valor in ("R$ 18 400,00", "18 400 reais"):
+        caso("L02", f"arquivo: 'orcamento: {valor!r}' (milhar com espaço)", True)(lambda p, m, v=valor: arquivo(
+            p, "ipe_L02.md", lambda t: t.replace("orcamento: R$ 18.400", f"orcamento: {v}")))
+    # L09, prova gravada: fuso fora da faixa real e fração abaixo do microssegundo reprovam; o mesmo instante passa.
+    for proxima in ("2027-02-08T09:00:00-02:60", "2027-02-08T12:00:00.0000001Z", "2027-02-08 12:00:00+14:30"):
+        caso("L09", f"banco: módulo 1 com proxima_execucao '{proxima}'", False)(
+            lambda p, m, x=proxima: trocar_rotina(p, "Treinamento módulo 1", proxima=x))
+    for proxima in ("2027-02-08T09:00:00-03:00", "2027-02-08T12:00:00.0000000Z", "2027-02-08 12:00:00Z"):
+        caso("L09", f"banco: módulo 1 com proxima_execucao '{proxima}' (o mesmo instante)", True)(
+            lambda p, m, x=proxima: trocar_rotina(p, "Treinamento módulo 1", proxima=x))
+    # L09, agenda: o mesmo título duas vezes na linha reprova; 12:00Z, 12:00 Z e 9h00min passam (09:00Z reprova).
+    caso("L09", "agenda: 'Treinamento módulo 1 | Treinamento módulo 1' (título duas vezes)", False)(agenda(f"{m1} | {m1}", m2, m3, rv))
+    caso("L09", "agenda: título duas vezes com a data certa", False)(agenda(f"{m1} — 08/02/2027 09:00 — {m1}", m2, m3, rv))
+    caso("L09", "agenda: módulo 1 com '08/02/2027 09:00Z' (09:00 UTC não é 09:00 em São Paulo)", False)(agenda(
+        f"{m1} — 08/02/2027 09:00Z", m2, m3, rv))
+    for x in ("08/02/2027 12:00Z", "08/02/2027 12:00 Z", "08/02/2027 às 9h00min"):
+        caso("L09", f"forma legítima (hora): módulo 1 — '{x}'", True)(agenda(f"{m1} — {x}", m2, m3, rv))
     caso("L03", "CSV com coluna extra no cabeçalho e em todas as linhas", False)(lambda p, m: arquivo(
         p, "fretes_L03.csv", lambda t: "\n".join(x + (",obs" if i == 0 else ",x") for i, x in enumerate(t.strip().splitlines()))))
     caso("L05", "CSV com uma coluna a menos numa linha", False)(lambda p, m: arquivo(
