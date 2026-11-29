@@ -12,10 +12,12 @@ import asyncio
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from arq.jobs import Job
+from redis.asyncio import Redis
 from sqlalchemy import select
 
 from app.core.config import obter_configuracao
@@ -27,7 +29,9 @@ from app.modelos.tabelas import (
     Cadeia,
     EstadoNavegador,
     Etapa,
+    Mensagem,
     Passo,
+    Roteamento,
     Usuario,
 )
 from app.navegador import perfis as pf
@@ -38,6 +42,12 @@ from tests.integracao.test_fase_b_pronto import entrar, ler_sse
 pytestmark = [pytest.mark.integracao, pytest.mark.filterwarnings("ignore")]
 
 COMPARTILHADO = pf.EscolhaPerfil(tipo=pf.TipoPerfil.COMPARTILHADO)
+
+
+@pytest.fixture
+def email() -> str:
+    """O Postgres é compartilhado pelo módulo, inclusive com --count."""
+    return f"leme-{uuid4().hex}@exemplo.com"
 
 
 @pytest.fixture(scope="module")
@@ -129,7 +139,7 @@ async def _perfil_logado(mundo: Mundo, email: str, aprovados: tuple[str, ...] = 
     return usuario_id
 
 
-async def _cartao(mundo: Mundo, usuario_id: UUID) -> Aprovacao:
+async def _cartao(mundo: Mundo, usuario_id: UUID, conversa_id: UUID) -> Aprovacao:
     async def achar() -> Aprovacao | None:
         async with mundo.fabrica() as sessao:
             return await sessao.scalar(
@@ -143,21 +153,43 @@ async def _cartao(mundo: Mundo, usuario_id: UUID) -> Aprovacao:
         return await esperar(achar, 60)
     except TimeoutError:
         async with mundo.fabrica() as sessao:
-            etapas = [(e.status, e.erro) for e in await sessao.scalars(select(Etapa))]
+            cadeia = await sessao.scalar(select(Cadeia).where(Cadeia.conversa_id == conversa_id))
+            modo = await sessao.scalar(
+                select(Roteamento.saida["modo"].astext)
+                .join(Mensagem, Mensagem.id == Roteamento.mensagem_id)
+                .where(Mensagem.conversa_id == conversa_id)
+            )
+            consulta_etapas = select(Etapa).where(
+                Etapa.cadeia_id == (cadeia.id if cadeia else None)
+            )
+            etapas = [(e.status, e.erro) for e in await sessao.scalars(consulta_etapas)]
+            consulta_passos = (
+                select(Passo)
+                .join(Etapa, Etapa.id == Passo.etapa_id)
+                .join(Cadeia, Cadeia.id == Etapa.cadeia_id)
+                .where(Cadeia.conversa_id == conversa_id, Passo.ferramenta.is_not(None))
+            )
             passos = [
                 (p.ferramenta, str(p.resultado)[:200])
-                for p in await sessao.scalars(select(Passo))
-                if p.ferramenta
+                for p in await sessao.scalars(consulta_passos)
             ]
-        raise AssertionError(f"sem cartão; etapas={etapas}; passos={passos}") from None
+        status_job = None
+        if cadeia is not None:
+            async with Redis.from_url(mundo.url_redis) as redis:
+                status_job = await Job(f"planejar:{cadeia.id}", redis=redis).status()
+        raise AssertionError(
+            f"sem cartão; modo={modo}; cadeia={cadeia.status if cadeia else None}; "
+            f"job={status_job}; etapas={etapas}; passos={passos}"
+        ) from None
 
 
 def _concluiu(nome: str, dados: dict) -> bool:
     return nome == "cadeia.atualizada" and dados.get("status") in ("concluida", "falhou")
 
 
-async def test_dominio_novo_em_perfil_logado_pausa_aprova_e_navega(mundo: Mundo, site: str) -> None:
-    email = "leme-a@exemplo.com"
+async def test_dominio_novo_em_perfil_logado_pausa_aprova_e_navega(
+    mundo: Mundo, site: str, email: str
+) -> None:
     async with httpx.AsyncClient(base_url=mundo.url, timeout=60) as cliente:
         auth = await entrar(cliente, mundo.fabrica, email)
         usuario_id = await _perfil_logado(mundo, email)
@@ -171,7 +203,7 @@ async def test_dominio_novo_em_perfil_logado_pausa_aprova_e_navega(mundo: Mundo,
         conversa_id = r.json()["id"]
         leitura = asyncio.create_task(ler_sse(cliente, conversa_id, auth, ate=_concluiu))
 
-        cartao = await _cartao(mundo, usuario_id)
+        cartao = await _cartao(mundo, usuario_id, UUID(conversa_id))
         assert cartao.acao["dominio"] == "localhost"
 
         async def pausada() -> bool:
@@ -233,11 +265,12 @@ async def test_dominio_novo_em_perfil_logado_pausa_aprova_e_navega(mundo: Mundo,
         assert estado["cookies"], "o login salvo continua no perfil"
         anexo = await sessao.get(Anexo, UUID(captura["anexo_id"]))
         assert anexo is not None and anexo.origem == "navegador"
-        assert (await sessao.scalars(select(AbaNavegador))).all()
+        assert await sessao.scalar(
+            select(AbaNavegador).where(AbaNavegador.usuario_id == usuario_id)
+        )
 
 
-async def test_negar_domino_nao_navega_e_nao_aprova(mundo: Mundo, site: str) -> None:
-    email = "leme-b@exemplo.com"
+async def test_negar_domino_nao_navega_e_nao_aprova(mundo: Mundo, site: str, email: str) -> None:
     async with httpx.AsyncClient(base_url=mundo.url, timeout=60) as cliente:
         auth = await entrar(cliente, mundo.fabrica, email)
         usuario_id = await _perfil_logado(mundo, email)
@@ -249,7 +282,7 @@ async def test_negar_domino_nao_navega_e_nao_aprova(mundo: Mundo, site: str) -> 
         )
         conversa_id = r.json()["id"]
         leitura = asyncio.create_task(ler_sse(cliente, conversa_id, auth, ate=_concluiu))
-        cartao = await _cartao(mundo, usuario_id)
+        cartao = await _cartao(mundo, usuario_id, UUID(conversa_id))
         negada = await cliente.post(
             f"/v1/aprovacoes/{cartao.id}/decidir", headers=auth, json={"decisao": "negar"}
         )
@@ -297,9 +330,8 @@ async def _cartao_novo(mundo: Mundo, usuario_id: UUID, dominio: str) -> Aprovaca
 
 
 async def test_clique_em_dominio_barrado_vira_cartao_e_aba_sobrevive_ao_reinicio(
-    mundo: Mundo, site: str
+    mundo: Mundo, site: str, email: str
 ) -> None:
-    email = "leme-c@exemplo.com"
     async with httpx.AsyncClient(base_url=mundo.url, timeout=60) as cliente:
         auth = await entrar(cliente, mundo.fabrica, email)
         usuario_id = await _perfil_logado(mundo, email)
@@ -349,15 +381,14 @@ async def test_clique_em_dominio_barrado_vira_cartao_e_aba_sobrevive_ao_reinicio
         assert aba.particao == pf.particao(usuario_id, usuario_id, COMPARTILHADO)
 
 
-async def test_rotina_sem_supervisao_usa_aba_efemera_sem_login(mundo: Mundo, site: str) -> None:
-    from uuid import uuid4
-
+async def test_rotina_sem_supervisao_usa_aba_efemera_sem_login(
+    mundo: Mundo, site: str, email: str
+) -> None:
     from app.ferramentas.base import ContextoFerramenta, ErroFerramenta
     from app.navegador import NavegadorAbrir
     from app.navegador.abas import NavegadorFecharAba
     from app.navegador.arvore.ferramentas import NavegadorObservar
 
-    email = "leme-d@exemplo.com"
     async with httpx.AsyncClient(base_url=mundo.url, timeout=60) as cliente:
         await entrar(cliente, mundo.fabrica, email)
     usuario_id = await _perfil_logado(mundo, email)
@@ -401,9 +432,8 @@ async def _usuario_id(mundo: Mundo, email: str) -> UUID:
 
 
 async def test_abrir_aba_no_perfil_novo_para_o_usuario_logar(
-    mundo: Mundo, servidor_local: str
+    mundo: Mundo, servidor_local: str, email: str
 ) -> None:
-    email = "leme-e@exemplo.com"
     async with httpx.AsyncClient(base_url=mundo.url, timeout=90) as cliente:
         auth = await entrar(cliente, mundo.fabrica, email)
         usuario_id = await _usuario_id(mundo, email)
@@ -453,16 +483,13 @@ async def test_abrir_aba_no_perfil_novo_para_o_usuario_logar(
 
 
 async def test_agente_efemero_abre_aba_descartavel_sem_login(
-    mundo: Mundo, servidor_local: str
+    mundo: Mundo, servidor_local: str, email: str
 ) -> None:
-    from uuid import uuid4
-
     from app.ferramentas.base import ContextoFerramenta
     from app.modelos.enumeracoes import TipoAgente
     from app.modelos.tabelas import Agente
     from app.navegador import NavegadorAbrir
 
-    email = "leme-f@exemplo.com"
     async with httpx.AsyncClient(base_url=mundo.url, timeout=60) as cliente:
         auth = await entrar(cliente, mundo.fabrica, email)
         usuario_id = await _usuario_id(mundo, email)
@@ -558,17 +585,14 @@ async def _segundo_worker(mundo: Mundo) -> Any:
     return worker, tarefa
 
 
-async def test_dois_workers_enxergam_as_mesmas_abas(mundo: Mundo, site: str) -> None:
+async def test_dois_workers_enxergam_as_mesmas_abas(mundo: Mundo, site: str, email: str) -> None:
     """E4-M3: a aba aberta no worker A é usada, fechada e vista como fechada no worker B."""
-    from uuid import uuid4
-
     from app.ferramentas.base import ContextoFerramenta, ErroFerramenta
     from app.navegador import NavegadorAbrir
     from app.navegador.abas import NavegadorFecharAba
     from app.navegador.arvore.ferramentas import NavegadorObservar
     from tests.integracao.test_fase_b_pronto import _fechar_worker
 
-    email = "leme-g@exemplo.com"
     async with httpx.AsyncClient(base_url=mundo.url, timeout=60) as cliente:
         await entrar(cliente, mundo.fabrica, email)
     usuario_id = await _usuario_id(mundo, email)
@@ -635,17 +659,14 @@ async def test_dois_workers_enxergam_as_mesmas_abas(mundo: Mundo, site: str) -> 
 
 
 async def test_cartao_de_dominio_novo_quando_expira_ou_o_dominio_e_revogado(
-    mundo: Mundo, site: str, monkeypatch: pytest.MonkeyPatch
+    mundo: Mundo, site: str, monkeypatch: pytest.MonkeyPatch, email: str
 ) -> None:
     """E4-B2 e E4-B1: cartão repetido nunca pausa sem cartão; o perfil vai ao app sem partição."""
-    from uuid import uuid4
-
     from app.ferramentas.base import ContextoFerramenta
     from app.modelos.enumeracoes import StatusAprovacao
     from app.navegador.abas import RevisaoNavegacaoNecessaria
     from app.navegador.repositorio import aprovar_dominio_no_perfil
 
-    email = "leme-h@exemplo.com"
     async with httpx.AsyncClient(base_url=mundo.url, timeout=60) as cliente:
         await entrar(cliente, mundo.fabrica, email)
     usuario_id = await _usuario_id(mundo, email)
@@ -722,9 +743,8 @@ async def test_cartao_de_dominio_novo_quando_expira_ou_o_dominio_e_revogado(
 
 
 async def test_abrir_aba_no_perfil_devolve_erro_em_portugues(
-    mundo: Mundo, servidor_local: str, monkeypatch: pytest.MonkeyPatch
+    mundo: Mundo, servidor_local: str, monkeypatch: pytest.MonkeyPatch, email: str
 ) -> None:
-    email = "leme-i@exemplo.com"
     async with httpx.AsyncClient(base_url=mundo.url, timeout=90) as cliente:
         auth = await entrar(cliente, mundo.fabrica, email)
         await mundo.iniciar_worker()
@@ -748,8 +768,6 @@ async def test_abrir_aba_no_perfil_devolve_erro_em_portugues(
 
 
 async def _novo_agente(mundo: Mundo, usuario_id: UUID) -> UUID:
-    from uuid import uuid4
-
     from app.modelos.enumeracoes import TipoAgente
     from app.modelos.tabelas import Agente
 
@@ -770,12 +788,11 @@ async def _novo_agente(mundo: Mundo, usuario_id: UUID) -> UUID:
 
 
 async def test_fechar_aba_pela_api_libera_a_vaga_no_worker(
-    mundo: Mundo, servidor_local: str
+    mundo: Mundo, servidor_local: str, email: str
 ) -> None:
     """Abre e fecha 10 vezes pela API: o limite de 8 abas por agente não pode ser alcançado."""
     from app.navegador.abas import MAX_ABAS_POR_AGENTE
 
-    email = "leme-j@exemplo.com"
     async with httpx.AsyncClient(base_url=mundo.url, timeout=90) as cliente:
         auth = await entrar(cliente, mundo.fabrica, email)
         await mundo.iniciar_worker()
@@ -797,12 +814,10 @@ async def test_fechar_aba_pela_api_libera_a_vaga_no_worker(
 
 
 async def test_destino_interno_e_recusado_sem_cartao_de_dominio(
-    mundo: Mundo, monkeypatch: pytest.MonkeyPatch
+    mundo: Mundo, monkeypatch: pytest.MonkeyPatch, email: str
 ) -> None:
     """E4F2-B3: SSRF antes da revisão. Endereço privado: erro em português, nenhum cartão e
     nenhum domínio aprovado, nem pela navegação do agente nem por /abrir."""
-    from uuid import uuid4
-
     from app.ferramentas.base import ContextoFerramenta, ErroFerramenta
     from app.navegador import NavegadorAbrir
 
@@ -812,7 +827,6 @@ async def test_destino_interno_e_recusado_sem_cartao_de_dominio(
     monkeypatch.setattr(
         "app.navegador.repositorio.RepositorioNavegador.escolha_do_agente", compartilhado
     )
-    email = "leme-k@exemplo.com"
     async with httpx.AsyncClient(base_url=mundo.url, timeout=60) as cliente:
         auth = await entrar(cliente, mundo.fabrica, email)
         usuario_id = await _perfil_logado(mundo, email)
