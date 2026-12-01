@@ -16,6 +16,8 @@
 
 ## Fase atual: 0 (até 2026-12-02)
 
+**G0 mesclado na `main` em 2026-11-30, com o ok do Heitor:** [PR #15](https://github.com/heitorjsouza812-hub/Sora/pull/15), merge `2dc495a`. O `onda3` avançou até a `main`, sem reescrever nada, e os worktrees ociosos (`sora-tl-ci`, `sora-codex`, `sora-claude`, `sora-claude-mcp`) ficaram no mesmo commit, sem ramo. Relatório em `log/2026-11-28.md`. Fica pendente: a sessão G no Windows (G01–G10, Excel e Bloco de Notas). O Heitor decidiu que, por enquanto, a Sora roda **só neste PC**: produção local com `docker compose -p sora-prod` em `C:/dev/sora-prod`. O servidor (Oracle) fica para depois.
+
 | Tarefa | Dono | Ramo | Commit | Verificação | Resultado real | Bloqueio | Próximo passo |
 |---|---|---|---|---|---|---|---|
 | 0.1 Commitar trabalho de 21–22/11 | Tech Lead | `onda3` | `75434fd`, `081bdfd`, `2f7042f` + commit de docs | ruff check/format + `uv run pytest tests/unitarios -q` por commit (worktree `C:/dev/sora-tl-verifica`); `cargo clippy -D warnings` + `cargo test` | 2242 → 2244 → 2246 passam, 0 falham, 5 pulados; Rust 35 passam, 1 ignorado | Docker Desktop desligado (integração não rodada localmente) | push de `onda3` |
