@@ -209,13 +209,19 @@ def catalogo_dos_conectores(conectores: list, contexto: ContextoAgente) -> list:
 
 def catalogo_enxuto(escondidas: list, conectores: list, contexto: ContextoAgente) -> list:
     """Um só catálogo (``conectores_*``) para o que o turno não manda direto ao modelo: navegador,
-    histórico, pendências, habilidades, colegas… e os conectores MCP. Cada ferramenta ganha o
-    grupo pelo nome; a cláusula de uso dela vai junto do esquema, na primeira carga."""
+    histórico, pendências, habilidades, colegas… e os conectores MCP acima do limite direto.
+    Cada ferramenta ganha o grupo pelo nome; a cláusula de uso dela vai junto do esquema."""
     from app.agentes.ferramentas_do_turno import grupo_da_escondida, prompt_do_navegador
     from app.agentes.instrucoes import POR_FERRAMENTA
+    from app.ferramentas.catalogo_preguicoso import LIMITE_DIRETO
 
     if not escondidas:
         return catalogo_dos_conectores(conectores, contexto)
+    conectores_diretos = []
+    # Pedido que cita o navegador ou o PC (``superficie``) deixa só essas ferramentas direto,
+    # para sobrar contexto para a árvore da página; os conectores ficam no catálogo revisado.
+    if len(conectores) <= LIMITE_DIRETO and not contexto.superficie:
+        conectores_diretos, conectores = conectores, []
     for ferramenta in escondidas:
         metadados = dict(getattr(ferramenta, "metadata", None) or {})
         metadados["grupo"] = grupo_da_escondida(ferramenta.name)
@@ -229,7 +235,7 @@ def catalogo_enxuto(escondidas: list, conectores: list, contexto: ContextoAgente
     }
     if any(f.name.startswith("navegador_") for f in escondidas):
         guias["navegador"] = prompt_do_navegador(contexto.papel)
-    return _catalogo_revisado(
+    return conectores_diretos + _catalogo_revisado(
         [*escondidas, *conectores],
         contexto,
         "conectores",
@@ -280,16 +286,29 @@ def _catalogo_revisado(
     )
 
     async def antes(ferramenta, argumentos) -> None:
-        # Sem id de chamada aqui: o hash dos argumentos faz a retomada achar o mesmo cartão.
+        from app.agentes.middleware.revisor import chamada_do_catalogo
+
+        # Mesmo conteúdo em duas chamadas distintas precisa de duas decisões.
         chamada = hashlib.sha1(
-            json.dumps([ferramenta.name, argumentos], sort_keys=True, default=str).encode()
+            json.dumps(
+                [contexto.thread_proprio, chamada_do_catalogo.get(), ferramenta.name, argumentos],
+                sort_keys=True,
+                default=str,
+            ).encode()
         ).hexdigest()
         metadados = getattr(ferramenta, "metadata", None) or {}
+        legado = None
+        if contexto.cartoes_retomados:
+            legado = hashlib.sha1(
+                json.dumps([ferramenta.name, argumentos], sort_keys=True, default=str).encode()
+            ).hexdigest()
         retorno = await conferir_acao(
             ferramenta.name,
             dict(argumentos),
             ferramenta_ctx,
             chamada_id=chamada,
+            chamada_legada=legado,
+            cartoes_retomados=contexto.cartoes_retomados,
             somente_leitura=metadados.get("somente_leitura"),
         )
         if retorno is not None:

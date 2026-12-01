@@ -88,19 +88,39 @@ async def modelos_do_papel(
     (no automático, o nível aceito mais próximo de cada modelo).
     """
     if modelo_falso_ativo():
-        return [criar_modelo_falso(_PAPEL_DO_SELETOR.get(papel, papel))]
+        nome = _PAPEL_DO_SELETOR.get(papel, papel)
+        principal = criar_modelo_falso(nome)
+        if nome not in {"sora", "agente_individual"}:
+            return [principal]
+        if escolha is not None and escolha.modelo_fixo:
+            from app.preferencias_conversa import marcar_escolhido
+
+            marcar_escolhido(principal, escolha.modelo, ["ferramentas"])
+            return [principal]
+        return [principal, criar_modelo_falso(nome, reserva=True)]
 
     from app.llm.fabrica import criar_modelos_na_ordem
     from app.llm.raciocinio import nivel_mais_proximo
     from app.seletor.repositorio import config_do_provedor, contexto_do_usuario
     from app.seletor.seletor import escolher_modelos
 
+    precisa = frozenset(precisa)
     nome = _PAPEL_DO_SELETOR.get(papel, papel)
     contexto = await contexto_do_usuario(sessao, usuario_id, conversa_privada=conversa_privada)
     fixo = escolha is not None and escolha.modelo_fixo
     if fixo:
         assert escolha is not None
         escolhido = _candidato_escolhido(contexto, escolha, conversa_privada)
+        if (
+            Capacidade.FERRAMENTAS in precisa
+            and Capacidade.FERRAMENTAS not in escolhido.capacidades
+        ):
+            from app.preferencias_conversa import SUGESTAO_DE_TROCA, ModeloEscolhidoIndisponivel
+
+            raise ModeloEscolhidoIndisponivel(
+                f"O modelo {escolhido.modelo} está sem a capacidade de chamar ferramentas "
+                f"confirmada. {SUGESTAO_DE_TROCA}"
+            )
         selecionados = [
             escolhido,
             *await _reservas_validas(

@@ -25,6 +25,7 @@ describe('streaming e markdown', () => {
   expect(parse).toHaveBeenCalledTimes(3); expect(view.container.textContent).toContain(' fim');
  });
  it('carrega realce por classes e mantém código hostil como texto', async () => {
+  await import('../realcarCodigo'); // pré-aquece o módulo: a espera mede o realce, não a primeira carga do highlight.js
   const { container } = render(<Markdown texto={'```python\ndef exemplo():\n    return "<img src=x onerror=alert(1)>"\n```'} />);
   await vi.waitFor(() => expect(container.querySelector('.hljs-keyword')).not.toBeNull());
   expect(container.querySelector('[style], img, script')).toBeNull();

@@ -16,7 +16,7 @@ vi.mock('../../mascot', () => ({ SoraOrb: () => <span data-testid="orb" />, Sora
 
 import { EnsinarTarefa } from '../EnsinarTarefa';
 
-beforeEach(() => { vi.clearAllMocks(); });
+beforeEach(() => { vi.clearAllMocks(); api.verGravacao.mockReset(); });
 
 describe('Ensinar uma tarefa', () => {
   it('só aparece com a aba assumida', () => {
@@ -26,6 +26,8 @@ describe('Ensinar uma tarefa', () => {
 
   it('grava, conclui com o objetivo e salva só depois de revisar', async () => {
     const user = userEvent.setup();
+    // como o backend: na montagem não há gravação; depois de começar, as releituras de 2 s seguem gravando
+    api.verGravacao.mockResolvedValueOnce({ gravando: false, passos: [] }).mockResolvedValue({ gravando: true, passos: ['Abra https://loja.exemplo/'] });
     render(<EnsinarTarefa abaId="a1" assumida />);
     await user.click(screen.getByRole('button', { name: 'Ensinar esta tarefa' }));
     expect(api.comecarAEnsinar).toHaveBeenCalledWith('a1');
@@ -42,6 +44,8 @@ describe('Ensinar uma tarefa', () => {
   });
 
   it('cancelar desliga a gravação', async () => {
+    // Mesma regra do teste acima: durante a gravação o backend responde gravando:true na releitura de 2 s.
+    api.verGravacao.mockResolvedValueOnce({ gravando: false, passos: [] }).mockResolvedValue({ gravando: true, passos: [] });
     const user = userEvent.setup();
     render(<EnsinarTarefa abaId="a1" assumida />);
     await user.click(screen.getByRole('button', { name: 'Ensinar esta tarefa' }));
