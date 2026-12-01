@@ -18,6 +18,21 @@
 
 **G0 mesclado na `main` em 2026-11-30, com o ok do Heitor:** [PR #15](https://github.com/heitorjsouza812-hub/Sora/pull/15), merge `2dc495a`. O `onda3` avançou até a `main`, sem reescrever nada, e os worktrees ociosos (`sora-tl-ci`, `sora-codex`, `sora-claude`, `sora-claude-mcp`) ficaram no mesmo commit, sem ramo. Relatório em `log/2026-11-28.md`. Fica pendente: a sessão G no Windows (G01–G10, Excel e Bloco de Notas). O Heitor decidiu que, por enquanto, a Sora roda **só neste PC**: produção local com `docker compose -p sora-prod` em `C:/dev/sora-prod`. O servidor (Oracle) fica para depois.
 
+**Produção local no ar (2026-11-30):** `https://localhost`, código da `main` (`2dc495a`), em `C:/dev/sora-prod`, com o projeto Docker `sora-prod`.
+- **Serviços:** Caddy, API, worker, Postgres e Redis, mais o navegador isolado e o proxy de saída.
+- **`infra/.env` dessa pasta:** segredos aleatórios, fora do git. A chave da Tavily foi copiada do `backend/.env`. E-mail desligado.
+- **`infra/docker-compose.local.yml`:** outras faixas de IP (`172.29.0.0/16` e `10.213.78.0/24`). As faixas originais estão ocupadas pelas redes antigas dos projetos parados `sora` e `sora-tecela`, que não foram mexidas. Esse arquivo também fica fora do git.
+- **Banco:** `alembic upgrade head` até a 0027.
+- **Teste:** cadastro 201, entrar, GET `conversas`/`provedores`/`agentes`/`grupos` 200, SSE 200 e apagar a conta 204. A conta de teste foi apagada.
+- **Convite de uso único criado para a conta do Heitor.**
+
+Comandos, rodados em `C:/dev/sora-prod/infra`:
+- subir: `docker compose -p sora-prod -f docker-compose.yml -f docker-compose.local.yml up -d`
+- parar: `docker compose -p sora-prod stop`
+- logs: `docker compose -p sora-prod logs -f api worker`
+- novo convite: `docker compose -p sora-prod -f docker-compose.yml -f docker-compose.local.yml exec api uv run --no-sync python -m app.cli convite criar`
+- atualizar para uma `main` nova: `git -C C:/dev/sora-prod pull`, depois `cd ../app && npm run build`, depois o `up -d --build` e o `alembic upgrade head` (`exec -T api uv run --no-sync alembic upgrade head`), **com cópia do banco antes** (`exec postgres pg_dump -U sora sora > copia.sql`).
+
 | Tarefa | Dono | Ramo | Commit | Verificação | Resultado real | Bloqueio | Próximo passo |
 |---|---|---|---|---|---|---|---|
 | 0.1 Commitar trabalho de 21–22/11 | Tech Lead | `onda3` | `75434fd`, `081bdfd`, `2f7042f` + commit de docs | ruff check/format + `uv run pytest tests/unitarios -q` por commit (worktree `C:/dev/sora-tl-verifica`); `cargo clippy -D warnings` + `cargo test` | 2242 → 2244 → 2246 passam, 0 falham, 5 pulados; Rust 35 passam, 1 ignorado | Docker Desktop desligado (integração não rodada localmente) | push de `onda3` |
