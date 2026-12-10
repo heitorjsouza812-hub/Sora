@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
-from app.ferramentas.permissoes import FERRAMENTAS_NAVEGADOR
+from app.ferramentas.permissoes import FERRAMENTAS_NAVEGADOR, FERRAMENTAS_POR_PAPEL
 
 if TYPE_CHECKING:
     from langchain_core.language_models import BaseChatModel
@@ -32,42 +32,6 @@ registro = logging.getLogger(__name__)
 PapelAgente = Literal[
     "sora", "pesquisador", "redator", "designer", "verificador", "individual", "canal"
 ]
-
-FERRAMENTAS_POR_PAPEL: dict[PapelAgente, tuple[str, ...]] = {
-    "sora": (
-        "falar",
-        "perguntar",
-        "criar_agente",
-        "propor_grupo",
-        "disparar_especialista",
-        "ver_especialista",
-        "mensagem_especialista",
-        "parar_especialista",
-        "ler_anexo",
-        # O prompt manda usar as duas em pedido simples; sem elas a Sora inventava uma recusa
-        # (Faro-3, 2026-11-18). Mesma lista de ``app/ferramentas/permissoes.py``.
-        "buscar_web",
-        "ler_pagina",
-        *FERRAMENTAS_NAVEGADOR,
-    ),
-    "pesquisador": ("buscar_web", "ler_pagina", "ler_anexo", *FERRAMENTAS_NAVEGADOR, "entregar"),
-    "redator": ("ler_anexo", "escrever_arquivo", "entregar"),
-    "designer": ("ler_anexo", "gerar_imagem", "entregar"),
-    "verificador": ("buscar_web", "ler_pagina", "ler_anexo", *FERRAMENTAS_NAVEGADOR, "veredito"),
-    "individual": (
-        "falar",
-        "perguntar",
-        "ler_anexo",
-        "buscar_web",
-        "ler_pagina",
-        "escrever_arquivo",
-        *FERRAMENTAS_NAVEGADOR,
-        # Senha segura só no bot com quem o usuário conversa; as etapas de pesquisa e verificação
-        # leem páginas públicas e não pedem a senha de ninguém.
-        "navegador_pedir_senha",
-    ),
-    "canal": ("canal_historico", "canal_delegar", "canal_transferir", "canal_resultado"),
-}
 
 
 @dataclass(slots=True)

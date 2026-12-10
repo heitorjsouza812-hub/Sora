@@ -91,7 +91,7 @@ def nomes_diretos(nomes: list[str], contexto: ContextoAgente) -> list[str]:
     # ferramentas extras do navegador.
     habilitadas = set(ESSENCIAIS) | set(ferramentas_do_papel(contexto.papel))
     if contexto.papel == "sora":
-        from app.agentes.montagem import FERRAMENTAS_POR_PAPEL
+        from app.ferramentas.permissoes import FERRAMENTAS_POR_PAPEL
 
         habilitadas.update(FERRAMENTAS_POR_PAPEL["sora"])
     else:

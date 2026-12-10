@@ -112,8 +112,8 @@ async def ler_historico(args: Any, contexto: ContextoFerramenta) -> str:
 
 
 async def catalogo_tarefas(args: Any, contexto: ContextoFerramenta) -> str:
-    from app.agentes.montagem import FERRAMENTAS_POR_PAPEL
     from app.ferramentas.catalogo_tarefas import montar_catalogo
+    from app.ferramentas.permissoes import FERRAMENTAS_POR_PAPEL
     from app.ferramentas.registro import ESQUEMAS, esquemas_das_proximas_fases
     from app.modelos.tabelas import Rotina
     from app.pendencias import listar_do_banco

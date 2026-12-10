@@ -1,27 +1,31 @@
-"""Ferramentas permitidas por papel (especificação §4, ``FERRAMENTAS_POR_PAPEL``).
+"""Ferramentas por papel no motor e permissões usadas na configuração dos bots."""
 
-O backend só entrega a um agente as ferramentas listadas aqui para o papel
-dele ou em ``agentes.ferramentas`` (agente individual).
-"""
-
-FERRAMENTAS_NAVEGADOR = (
-    "navegador_abrir",
-    "navegador_abas",
-    "navegador_fechar_aba",
-    "navegador_capturar",
-    "navegador_console",
-    "navegador_pedir_ajuda",
-    "navegador_observar",
-    "navegador_procurar",
-    "navegador_elemento",
-    "navegador_esperar",
-    "navegador_acao",
-    "navegador_tecla",
-    "navegador_lote",
+# A sequência de montagem e a ordem do subconjunto sugerido ao criar um bot para a web.
+_NAVEGADOR_COM_ORDEM_NA_SUGESTAO = (
+    ("navegador_abrir", 1),
+    ("navegador_abas", None),
+    ("navegador_fechar_aba", None),
+    ("navegador_capturar", None),
+    ("navegador_console", None),
+    ("navegador_pedir_ajuda", None),
+    ("navegador_observar", 2),
+    ("navegador_procurar", 4),
+    ("navegador_elemento", 7),
+    ("navegador_esperar", 5),
+    ("navegador_acao", 3),
+    ("navegador_tecla", 6),
+    ("navegador_lote", 8),
+)
+FERRAMENTAS_NAVEGADOR = tuple(nome for nome, _ in _NAVEGADOR_COM_ORDEM_NA_SUGESTAO)
+FERRAMENTAS_NAVEGADOR_PARA_SUGESTAO = tuple(
+    nome
+    for _, nome in sorted(
+        (ordem, nome) for nome, ordem in _NAVEGADOR_COM_ORDEM_NA_SUGESTAO if ordem is not None
+    )
 )
 
-FERRAMENTAS_POR_PAPEL: dict[str, list[str]] = {
-    "sora": [
+FERRAMENTAS_POR_PAPEL: dict[str, tuple[str, ...]] = {
+    "sora": (
         "falar",
         "perguntar",
         "criar_agente",
@@ -31,32 +35,39 @@ FERRAMENTAS_POR_PAPEL: dict[str, list[str]] = {
         "mensagem_especialista",
         "parar_especialista",
         "ler_anexo",
-        # O prompt da Sora manda usar as duas em pedido simples, mas ela não as tinha e inventava
-        # uma recusa (Faro-3, 2026-11-18).
+        # O prompt manda usar as duas em pedido simples; sem elas a Sora inventava uma recusa
+        # (Faro-3, 2026-11-18).
         "buscar_web",
         "ler_pagina",
         *FERRAMENTAS_NAVEGADOR,
-    ],
-    "pesquisador": ["buscar_web", "ler_pagina", "ler_anexo", "entregar"],
-    "redator": ["ler_anexo", "escrever_arquivo", "entregar"],
-    "designer": ["ler_anexo", "gerar_imagem", "entregar"],
-    "verificador": ["buscar_web", "ler_pagina", "ler_anexo", "veredito"],
-    "individual": [
+    ),
+    "pesquisador": ("buscar_web", "ler_pagina", "ler_anexo", *FERRAMENTAS_NAVEGADOR, "entregar"),
+    "redator": ("ler_anexo", "escrever_arquivo", "entregar"),
+    "designer": ("ler_anexo", "gerar_imagem", "entregar"),
+    "verificador": ("buscar_web", "ler_pagina", "ler_anexo", *FERRAMENTAS_NAVEGADOR, "veredito"),
+    "individual": (
         "falar",
         "perguntar",
         "ler_anexo",
         "buscar_web",
         "ler_pagina",
         "escrever_arquivo",
-    ],
+        *FERRAMENTAS_NAVEGADOR,
+        # Senha segura só no bot com quem o usuário conversa; as etapas de pesquisa e verificação
+        # leem páginas públicas e não pedem a senha de ninguém.
+        "navegador_pedir_senha",
+    ),
+    "canal": ("canal_historico", "canal_delegar", "canal_transferir", "canal_resultado"),
 }
 
 FERRAMENTAS_COM_REVISOR: frozenset[str] = frozenset()
 """Ferramentas que passam pelo revisor de ações. Vazio na fase 1 (``criar_agente``
 usa cartão fixo; ``chamar_conector`` e ``executar_comando`` entram na fase 3)."""
 
-FERRAMENTAS_COM_CERCA: frozenset[str] = frozenset({"buscar_web", "ler_pagina", "ler_anexo"})
-"""Resultados que entram na cerca ``<dado_externo>`` (§4; ``chamar_conector`` na fase 3)."""
+FERRAMENTAS_COM_CERCA: frozenset[str] = frozenset(
+    {"buscar_web", "ler_pagina", "ler_anexo", "chamar_conector"}
+)
+"""Resultados que entram na cerca ``<dado_externo>``."""
 
 
 IMPLICITAS: dict[str, tuple[str, ...]] = {
@@ -78,9 +89,19 @@ def ferramentas_do_bot(lista_do_bot: list[str] | None) -> list[str]:
     return ferramentas_do_agente("individual_minimo", ["falar", "perguntar", *lista_do_bot])
 
 
+def ferramentas_configuraveis_do_papel(papel: str) -> tuple[str, ...]:
+    """Padrões da configuração de agentes. O navegador é opcional nos bots comuns."""
+    if papel == "canal":
+        return ()
+    base = FERRAMENTAS_POR_PAPEL.get(papel, ())
+    if papel == "sora":
+        return base
+    return tuple(nome for nome in base if not nome.startswith("navegador_"))
+
+
 def ferramentas_do_agente(papel: str, extras: list[str] | None = None) -> list[str]:
-    """Nomes das ferramentas que o agente pode usar (papel + ``agentes.ferramentas``)."""
-    base = FERRAMENTAS_POR_PAPEL.get(papel, [])
+    """Soma os padrões da configuração às ferramentas gravadas pelo usuário."""
+    base = ferramentas_configuraveis_do_papel(papel)
     nomes: list[str] = []
     for nome in [*base, *(extras or [])]:
         for item in (nome, *IMPLICITAS.get(nome, ())):

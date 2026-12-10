@@ -21,7 +21,12 @@ from app.computador.ferramentas import NOMES as FERRAMENTAS_DO_COMPUTADOR
 from app.core.banco import obter_sessao
 from app.core.dependencias import obter_redis, usuario_atual
 from app.estado_interface import EstadoInterface, estados_dos_agentes, estados_dos_grupos
-from app.ferramentas.permissoes import FERRAMENTAS_POR_PAPEL, ferramentas_do_agente
+from app.ferramentas.permissoes import (
+    FERRAMENTAS_NAVEGADOR,
+    FERRAMENTAS_POR_PAPEL,
+    ferramentas_configuraveis_do_papel,
+    ferramentas_do_agente,
+)
 from app.modelos.enumeracoes import TipoAgente
 from app.modelos.esquemas import (
     AgenteAtualizacao,
@@ -39,23 +44,11 @@ UsuarioId = Annotated[UUID, Depends(usuario_atual)]
 RedisDep = Annotated[Redis, Depends(obter_redis)]
 
 FUNCAO_MAX = 80
-FERRAMENTAS_CONHECIDAS = frozenset(n for lista in FERRAMENTAS_POR_PAPEL.values() for n in lista) | {
-    # as 13 do navegador (as mesmas que o bot individual já recebe em ``montagem.py``): o app
-    # devolve a lista inteira do bot no PATCH, então nenhuma pode dar 422
-    "navegador_abrir",
-    "navegador_abas",
-    "navegador_fechar_aba",
-    "navegador_capturar",
-    "navegador_console",
-    "navegador_pedir_ajuda",
+FERRAMENTAS_CONHECIDAS = frozenset(
+    nome for papel in FERRAMENTAS_POR_PAPEL for nome in ferramentas_configuraveis_do_papel(papel)
+) | {
+    *FERRAMENTAS_NAVEGADOR,
     "navegador_pedir_senha",
-    "navegador_observar",
-    "navegador_acao",
-    "navegador_procurar",
-    "navegador_esperar",
-    "navegador_tecla",
-    "navegador_elemento",
-    "navegador_lote",
     *FERRAMENTAS_DO_COMPUTADOR,  # Farol (C2): o bot liga o computador virtual por ferramenta extra
     "gerar_video",  # Onda 3: o usuário liga por bot; cada vídeo pede aprovação com o custo
     "consultar_cliente",  # Ponte: entram no bot quando o usuário o autoriza
@@ -276,7 +269,7 @@ async def criar_agente(dados: AgenteCriacao, usuario_id: UsuarioId, sessao: Sess
             papel=descricao,
             cor=escolher_cor(cores),
             movimento=movimento_do_individual(descricao),
-            ferramentas=list(FERRAMENTAS_POR_PAPEL["individual"]),
+            ferramentas=ferramentas_do_agente("individual"),
         )
     else:
         nome = dados.nome.strip()
@@ -293,7 +286,7 @@ async def criar_agente(dados: AgenteCriacao, usuario_id: UsuarioId, sessao: Sess
             cor=_validar_cor(dados.cor) if dados.cor else escolher_cor(cores),
             movimento=dados.movimento or movimento_do_individual(dados.funcao),
             ferramentas=_validar_ferramentas(dados.ferramentas)
-            or list(FERRAMENTAS_POR_PAPEL["individual"]),
+            or ferramentas_do_agente("individual"),
         )
     sessao.add(agente)
     await sessao.flush()
@@ -311,7 +304,7 @@ async def promover_agente(agente_id: UUID, usuario_id: UsuarioId, sessao: Sessao
     await _garantir_vaga(sessao, usuario_id)
     agente.tipo = TipoAgente.INDIVIDUAL
     if not agente.ferramentas:
-        agente.ferramentas = list(FERRAMENTAS_POR_PAPEL["individual"])
+        agente.ferramentas = ferramentas_do_agente("individual")
     saida = _saida(agente)
     await sessao.commit()
     return saida
@@ -345,8 +338,8 @@ async def atualizar_agente(
     if "modelo_padrao" in campos:
         agente.modelo_padrao = (dados.modelo_padrao or "").strip() or None
     if dados.ferramentas is not None:
-        agente.ferramentas = _validar_ferramentas(dados.ferramentas) or list(
-            FERRAMENTAS_POR_PAPEL["individual"]
+        agente.ferramentas = _validar_ferramentas(dados.ferramentas) or ferramentas_do_agente(
+            "individual"
         )
     await aplicar_preferencia_no_bot(sessao, usuario_id, agente, dados)
     saida = _saida(agente)

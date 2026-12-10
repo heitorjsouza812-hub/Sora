@@ -51,7 +51,8 @@ def _inteiro_do_ambiente(nome: str, padrao: int) -> int:
 def limites_do_agente(contexto: ContextoAgente) -> tuple[int, int]:
     """(modelo, ferramenta). Configurável por ``SORA_MAX_CHAMADAS_MODELO`` e
     ``SORA_MAX_CHAMADAS_MODELO_NAVEGADOR`` (a de ferramenta acompanha em 1,6x)."""
-    from app.agentes.montagem import FERRAMENTAS_NAVEGADOR, nomes_das_ferramentas
+    from app.agentes.montagem import nomes_das_ferramentas
+    from app.ferramentas.permissoes import FERRAMENTAS_NAVEGADOR
 
     nomes = nomes_das_ferramentas(contexto)
     if any(nome in FERRAMENTAS_NAVEGADOR or nome.startswith("computador_") for nome in nomes):
