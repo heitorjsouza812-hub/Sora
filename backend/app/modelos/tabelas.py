@@ -31,8 +31,10 @@ from sqlalchemy.types import UserDefinedType
 from app.modelos.base import Base
 from app.modelos.enumeracoes import (
     AutorMensagem,
+    EfeitoFerramenta,
     Movimento,
     OrigemMemoria,
+    PoliticaFerramentaMcp,
     Prioridade,
     StatusAprovacao,
     StatusCadeia,
@@ -415,12 +417,23 @@ class Pergunta(Base):
 
 class Aprovacao(Base):
     __tablename__ = "aprovacoes"
+    __table_args__ = (
+        Index("ix_aprovacoes_acao_hash", "usuario_id", "acao_hash"),
+        Index(
+            "ux_aprovacoes_acao_hash_pendente",
+            "usuario_id",
+            "acao_hash",
+            unique=True,
+            postgresql_where=text("status = 'pendente' AND acao_hash IS NOT NULL"),
+        ),
+    )
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     usuario_id: Mapped[UUID] = mapped_column(ForeignKey("usuarios.id"))
     etapa_id: Mapped[UUID | None] = mapped_column(ForeignKey("etapas.id"))
     agente_id: Mapped[UUID] = mapped_column(ForeignKey("agentes.id"))
     grupo_id: Mapped[UUID | None] = mapped_column(ForeignKey("canais_equipe.id", use_alter=True))
     acao: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    acao_hash: Mapped[str | None] = mapped_column(String(64))
     avaliacao: Mapped[dict[str, Any]] = mapped_column(JSONB)
     status: Mapped[StatusAprovacao] = mapped_column(
         enum_bd(StatusAprovacao, "status_aprovacao"),
@@ -430,6 +443,43 @@ class Aprovacao(Base):
     expira_em: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     decidida_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class InvocacaoFerramenta(Base):
+    __tablename__ = "invocacoes_ferramenta"
+    __table_args__ = (
+        Index("ux_invocacoes_chamada", "usuario_id", "turno_id", "chamada_id", unique=True),
+        Index(
+            "ux_invocacoes_aprovacao",
+            "aprovacao_id",
+            unique=True,
+            postgresql_where=text("aprovacao_id IS NOT NULL"),
+        ),
+        Index("ix_invocacoes_acao_hash", "usuario_id", "acao_hash"),
+        Index(
+            "ix_invocacoes_incertas",
+            "usuario_id",
+            "criado_em",
+            postgresql_where=text("efeito = 'incerto'"),
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    usuario_id: Mapped[UUID] = mapped_column(ForeignKey("usuarios.id", ondelete="CASCADE"))
+    turno_id: Mapped[UUID]
+    chamada_id: Mapped[str] = mapped_column(Text)
+    ferramenta: Mapped[str] = mapped_column(Text)
+    acao_hash: Mapped[str] = mapped_column(String(64))
+    aprovacao_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("aprovacoes.id", ondelete="SET NULL")
+    )
+    efeito: Mapped[EfeitoFerramenta] = mapped_column(
+        enum_bd(EfeitoFerramenta, "efeito_ferramenta"), server_default="incerto"
+    )
+    id_externo: Mapped[str | None] = mapped_column(Text)
+    resultado: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True))
+    tentativas: Mapped[int] = mapped_column(server_default="1")
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    terminado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class RegraPermissao(Base):
@@ -636,6 +686,25 @@ class ConectorOAuth(Base):
     dados_cifrados: Mapped[bytes] = mapped_column(LargeBinary)
     expira_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    atualizado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class PoliticaFerramentaMCP(Base):
+    __tablename__ = "politicas_ferramenta_mcp"
+    usuario_id: Mapped[UUID] = mapped_column(ForeignKey("usuarios.id"), primary_key=True)
+    conector_id: Mapped[UUID] = mapped_column(
+        ForeignKey("conectores.id", ondelete="CASCADE"), primary_key=True
+    )
+    ferramenta: Mapped[str] = mapped_column(Text, primary_key=True)
+    politica: Mapped[PoliticaFerramentaMcp] = mapped_column(
+        enum_bd(PoliticaFerramentaMcp, "politica_ferramenta_mcp"), server_default="revisor"
+    )
+    sugestao: Mapped[str | None] = mapped_column(Text)
+    assinatura: Mapped[str] = mapped_column(String(64))
+    confirmada_pelo_usuario: Mapped[bool] = mapped_column(server_default="false")
+    visto_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     atualizado_em: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
