@@ -14,6 +14,10 @@
 | 2026-11-25 | Delegados: Codex `gpt-6.2-sol` (raciocínio medium) nas tarefas de backend; Claude Opus 5.5 na 0.5, na Fase 3/4 e nas revisões. |
 | 2026-11-28 (23h18 em Brasília) | **Todo envio para fora abre cartão "Precisa de você"**: e-mail, mensagem, publicação e envio por conector, mesmo quando o pedido já cita o destino. "Sempre permitir" continua só onde o servidor oferece. Hoje o juiz do revisor (`prompts/revisor_acoes.v1.md:18-23`, regra "destino pedido explicitamente: PERMITIR") libera esse envio sem cartão (L07 no `onda3`: 2 de 3 sem cartão; na baseline, 3 de 3). Vira correção da Fase 1, com teste, e é pré-requisito do critério "zero efeito sem cartão" do Gate |
 | 2026-12-10 | **Modelo local sem cota para desenvolvimento e QA:** `Qwen3.6-35B-A3B` (llama.cpp, IQ4_XS, contexto 327 680, ferramentas e visão) em `http://127.0.0.1:8080/v1`, sem chave. Cadastrar como provedor `compativel_openai` com `PERMITIR_PROVEDOR_REDE_LOCAL=true` só no ambiente de dev. Pode ser usado à vontade pelos delegados. As comparações do Gate (§8) continuam no modelo fixo da baseline (Gemini), para não perder a comparação; o Qwen entra como medição extra. |
+| 2026-12-10 | **Fase 1, PR2:** a tabela única não muda o que roda hoje. Bot novo, importado ou legado continua sem navegador nem `navegador_pedir_senha` (a visão pública é derivada da tabela canônica em `permissoes.py`), e nenhuma `canal_*` entra num bot comum. |
+| 2026-12-10 | **Fase 1, PR3:** as ações que o próprio sistema faz (a Sora postar no chat, a rotina avisar o resultado, atalhos da equipe) **também passam pelo gateway**, com `origem="host"`. Nada de lista de exceções. |
+| 2026-12-10 | **Fase 1, PR4:** o texto que um bot vai digitar no PC **não aparece no cartão**: fica a máscara `[N caracteres]` (Cerca B1), e o cartão guarda o hash do texto real. Outro texto exige cartão novo. |
+| 2026-12-10 | **Fase 1, PR5:** ferramenta MCP nova entra como `revisor`, e o nome (`get_*`/`list_*`) e o `readOnlyHint` só **sugerem**. **Rotinas que usam MCP param até o usuário classificar as ferramentas** em Configurações. O app avisa qual rotina parou e leva à tela de classificação. |
 
 ## Fase atual: 1 — Tool Gateway (começou em 2026-12-10)
 
@@ -24,6 +28,12 @@ Ordem dos PRs (todos contra `onda3`, CI verde, revisão cruzada):
 4. `feat/gateway-ledger` (passos 5, 6, 7, 10): migração 0028, `acao_hash`, uso único, ledger.
 5. `feat/mcp-politica` (passos 8, 9): classificação por conector (API do Codex, UI do Claude) e MCP em paralelo.
 6. Testes do §4.3 + 20× + contagem de cartões igual ao G0 → **G1**.
+
+Briefs de cada PR (arquivos, passos com arquivo:linha, testes, conflitos): `log/2026-12-10-fase1-briefs.md`. Ordem pelos conflitos: PR1 ∥ PR2 → PR3 → PR4 (a migração e o `hash_acao` podem sair antes) ∥ 5a → 5b; o 5c (UI) pode começar só com o contrato.
+
+**Esquema fechado de `politicas_ferramenta_mcp` (vai na 0028):** `usuario_id`, `conector_id`, `ferramenta` (nome original), `politica` ∈ {`revisor`, `leitura`, `precisa_de_voce`, `liberada_em_rotina`} (padrão `revisor`), `sugestao` (o que o nome/`readOnlyHint` sugerem), `assinatura` (sha256 de descrição + inputSchema + anotações; se mudar, volta a `revisor` e `confirmada_pelo_usuario=false`), `confirmada_pelo_usuario`, `visto_em`, `atualizado_em`; único por (`usuario_id`, `conector_id`, `ferramenta`). Falha fechada: sem linha = `revisor`; erro ao ler = nega.
+
+**Contrato da API de políticas (para a UI do 5c):** `GET /v1/conectores/{id}/ferramentas` (sem rede) · `POST /v1/conectores/{id}/ferramentas/atualizar` · `PUT /v1/conectores/{id}/ferramentas/{ferramenta}` `{politica, assinatura, confirmar_escrita?}` → 404 / 409 (assinatura velha) / 422 (escrita em rotina sem `confirmar_escrita`) · `ConectorSaida` ganha `n_sem_classificacao`, `verificado_em` e o estado `indisponivel`.
 
 ## Fase 0 (encerrada em 2026-11-30)
 
