@@ -1,4 +1,6 @@
 # STATUS — Plano de correções no lugar
+| `backend/migrations/versions/0028_*`, `backend/app/modelos/tabelas.py`, `backend/app/modelos/enumeracoes.py`, `backend/app/gateway/hash_acao.py` e testes novos | Codex | 2026-12-10 | Fase 1, PR `feat/gateway-migracao` (0028 + hash, sem ligar no fluxo) |
+| `app/src/components/settings/**`, API de conectores em `app/src/api/` e testes | Claude | 2026-12-10 | Fase 1, PR `feat/mcp-politica-ui` (rascunho até o 5b) |
 
 > Editado **só pelo Tech Lead**, no worktree principal `C:/dev/sora` (ramo `onda3`), em commit direto.
 > Codex e Claude pedem lock e informam resultado pelo T3 Code; o Tech Lead registra aqui.
