@@ -18,8 +18,8 @@
 ## Fase atual: 1 — Tool Gateway (começou em 2026-12-10)
 
 Ordem dos PRs (todos contra `onda3`, CI verde, revisão cruzada):
-1. `fix/envio-sempre-cartao` (§4.2 passo 4): todo envio e ação destrutiva abre cartão; juiz só endurece; "Acesso total" não aprova envio. Teste: envio com juiz dizendo PERMITIR ainda abre cartão. **Codex.**
-2. `refactor/tabela-papeis` (passo 3): uma tabela só de papel → ferramentas e de `FERRAMENTAS_COM_CERCA`.
+1. `fix/envio-sempre-cartao` (§4.2 passo 4): todo envio e ação destrutiva abre cartão; juiz só endurece; "Acesso total" não aprova envio. Teste: envio com juiz dizendo PERMITIR ainda abre cartão. **Claude** (revisão do Codex).
+2. `refactor/tabela-papeis` (passo 3): uma tabela só de papel → ferramentas e de `FERRAMENTAS_COM_CERCA`. **Codex** (revisão do Claude).
 3. `feat/gateway` (passos 1, 2): `backend/app/gateway/`, registro, catálogo e MCP chamam `gateway.executar`; metadado "abre o próprio cartão" no catálogo; teste de varredura.
 4. `feat/gateway-ledger` (passos 5, 6, 7, 10): migração 0028, `acao_hash`, uso único, ledger.
 5. `feat/mcp-politica` (passos 8, 9): classificação por conector (API do Codex, UI do Claude) e MCP em paralelo.
