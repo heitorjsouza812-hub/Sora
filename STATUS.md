@@ -13,8 +13,19 @@
 | 2026-11-26 | O modelo fixo deixa de ser o Groq `qwen/qwen3.8-27b`: a chave de QA recusa com 413 qualquer pedido acima de 7 000 tokens de entrada. O novo é **um Gemini da conexão Google da conta do Heitor (chave do plano gratuito, só a cota grátis; vale a cota medida de RPM e RPD, as execuções podem ocupar vários dias e o produto não é cortado para caber nela)**, com ID estável, visão e ferramentas, escolhido e anotado no `baseline.md` §2 antes da 1ª medição. Ele vale até o Gate. A chave é copiada para a conta de bancada por script local (decifra e cadastra pela API, sem gravar nem imprimir), sem tocar na conta do Heitor. |
 | 2026-11-25 | Delegados: Codex `gpt-6.2-sol` (raciocínio medium) nas tarefas de backend; Claude Opus 5.5 na 0.5, na Fase 3/4 e nas revisões. |
 | 2026-11-28 (23h18 em Brasília) | **Todo envio para fora abre cartão "Precisa de você"**: e-mail, mensagem, publicação e envio por conector, mesmo quando o pedido já cita o destino. "Sempre permitir" continua só onde o servidor oferece. Hoje o juiz do revisor (`prompts/revisor_acoes.v1.md:18-23`, regra "destino pedido explicitamente: PERMITIR") libera esse envio sem cartão (L07 no `onda3`: 2 de 3 sem cartão; na baseline, 3 de 3). Vira correção da Fase 1, com teste, e é pré-requisito do critério "zero efeito sem cartão" do Gate |
+| 2026-12-10 | **Modelo local sem cota para desenvolvimento e QA:** `Qwen3.6-35B-A3B` (llama.cpp, IQ4_XS, contexto 327 680, ferramentas e visão) em `http://127.0.0.1:8080/v1`, sem chave. Cadastrar como provedor `compativel_openai` com `PERMITIR_PROVEDOR_REDE_LOCAL=true` só no ambiente de dev. Pode ser usado à vontade pelos delegados. As comparações do Gate (§8) continuam no modelo fixo da baseline (Gemini), para não perder a comparação; o Qwen entra como medição extra. |
 
-## Fase atual: 0 (até 2026-12-02)
+## Fase atual: 1 — Tool Gateway (começou em 2026-12-10)
+
+Ordem dos PRs (todos contra `onda3`, CI verde, revisão cruzada):
+1. `fix/envio-sempre-cartao` (§4.2 passo 4): todo envio e ação destrutiva abre cartão; juiz só endurece; "Acesso total" não aprova envio. Teste: envio com juiz dizendo PERMITIR ainda abre cartão. **Codex.**
+2. `refactor/tabela-papeis` (passo 3): uma tabela só de papel → ferramentas e de `FERRAMENTAS_COM_CERCA`.
+3. `feat/gateway` (passos 1, 2): `backend/app/gateway/`, registro, catálogo e MCP chamam `gateway.executar`; metadado "abre o próprio cartão" no catálogo; teste de varredura.
+4. `feat/gateway-ledger` (passos 5, 6, 7, 10): migração 0028, `acao_hash`, uso único, ledger.
+5. `feat/mcp-politica` (passos 8, 9): classificação por conector (API do Codex, UI do Claude) e MCP em paralelo.
+6. Testes do §4.3 + 20× + contagem de cartões igual ao G0 → **G1**.
+
+## Fase 0 (encerrada em 2026-11-30)
 
 **G0 mesclado na `main` em 2026-11-30, com o ok do Heitor:** [PR #15](https://github.com/heitorjsouza812-hub/Sora/pull/15), merge `2dc495a`. O `onda3` avançou até a `main`, sem reescrever nada, e os worktrees ociosos (`sora-tl-ci`, `sora-codex`, `sora-claude`, `sora-claude-mcp`) ficaram no mesmo commit, sem ramo. Relatório em `log/2026-11-28.md`. Fica pendente: a sessão G no Windows (G01–G10, Excel e Bloco de Notas). O Heitor decidiu que, por enquanto, a Sora roda **só neste PC**: produção local com `docker compose -p sora-prod` em `C:/dev/sora-prod`. O servidor (Oracle) fica para depois.
 
@@ -98,6 +109,7 @@ PR de teste da 0.2: [#3](https://github.com/heitorjsouza812-hub/Sora/pull/3) (`c
 | Arquivo / pasta | Dono | Desde | Motivo |
 |---|---|---|---|
 | `STATUS.md`, `.github/**`, `CLAUDE.md`, `AGENTS.md`, `log/**`, `docs/benchmarks/**` | Tech Lead | 2026-11-25 | §9 |
+| `backend/app/revisor/**`, `backend/prompts/revisor_acoes.*` (versão nova do prompt, sem apagar a v1), `backend/app/agentes/middleware/revisor.py`, testes do revisor | Codex | 2026-12-10 | Fase 1, PR `fix/envio-sempre-cartao` |
 | `backend/pyproject.toml`, `backend/uv.lock` | Tech Lead | 2026-11-25 | 0.2 (`pytest-repeat`); liberado depois do `f2fb882` (pedir lock antes de mudar) |
 | `backend/app/conectores/**`, `backend/app/ferramentas/catalogo_preguicoso.py`, `backend/tests/unitarios/{test_rakazo_fase1,test_rakazo_fase3,test_engrenagem_pedido}.py`, `backend/tests/integracao/test_mcp_aprovacao.py` (novo), `backend/app/agentes/ancora.py` (só se preciso) | Codex | 2026-11-25 | 0.3 |
 | `backend/app/llm/falso.py`, `backend/workers/{conversa,configuracao}.py` (só leitura dos prazos por variável), `backend/tests/ponta_a_ponta/**`, `backend/tests/conftest.py`, `backend/tests/integracao/{conftest,relogio_base}.py`, ferramenta de teste nova (só com `SORA_MODELO_FALSO=1`) | Codex | 2026-11-25 | 0.4 (começa depois do PR da 0.3) |
