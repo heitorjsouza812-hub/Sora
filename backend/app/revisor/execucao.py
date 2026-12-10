@@ -387,13 +387,17 @@ async def conferir_acao(
 
     if existente is None:
         from app.revisor.contaminacao import modo_efetivo
+        from app.revisor.decisoes import cartao_obrigatorio
 
+        bruta = proposta.model_dump(mode="json")  # com o texto digitado (o cartão não tem)
+        # Envio para fora e ação destrutiva: o cartão abre sempre (decisão de 2026-11-28). Nem o
+        # modo, nem uma regra "sempre permitir", nem o juiz dispensam; o juiz só endurece.
+        obrigatorio = cartao_obrigatorio(bruta)
         # Conteúdo de fora lido neste turno: o "total" vale como "automático" (prompt injection).
         modo = modo_efetivo(await modo_de_permissao(contexto), contexto)
         if modo != "perguntar":
             from app.revisor.decisoes import aprova_sozinho
 
-            bruta = proposta.model_dump(mode="json")  # com o texto digitado (o cartão não tem)
             com_login = (
                 await perfil_do_bot_tem_login(contexto) if nome.startswith("navegador_") else True
             )
@@ -405,34 +409,47 @@ async def conferir_acao(
         from app.revisor.decisoes import bloqueio_absoluto
 
         # Nem regras anteriores nem o juiz podem liberar um bloqueio permanente sozinhos.
-        bloqueada = bloqueio_absoluto(proposta.model_dump(mode="json")) is not None
+        bloqueada = bloqueio_absoluto(bruta) is not None
         if politica is Politica.REVISOR and not bloqueada:
             from app.computador.teclado_local import dispensa_juiz, marcar
 
-            if dispensa_juiz(nome, argumentos):
+            if obrigatorio is None and dispensa_juiz(nome, argumentos):
                 # Vela-12: teclado de edição no PC do usuário; a ponte só aceita editores locais
                 # nesta chamada (``app/computador/teclado_local.py``)
                 marcar(True)
                 await _registrar(contexto, proposta, resumo, None)
                 return None
-            async with abrir_sessao() as sessao:
-                liberada = await regra_permite(
-                    sessao, contexto.usuario_id, contexto.agente_id, proposta
-                )
-            if liberada:
-                await _registrar(contexto, proposta, resumo, None)
-                return None
+            if obrigatorio is None:
+                async with abrir_sessao() as sessao:
+                    liberada = await regra_permite(
+                        sessao, contexto.usuario_id, contexto.agente_id, proposta
+                    )
+                if liberada:
+                    await _registrar(contexto, proposta, resumo, None)
+                    return None
+            # Com cartão obrigatório o juiz ainda roda: diz quem recebe e o risco para o cartão,
+            # e o PERMITIR dele não libera nada.
             veredito = await avaliar_acao(
                 lambda s, p: chamar_modelo_revisor(contexto, s, p),
                 proposta,
                 await _pedidos_do_usuario(contexto),
             )
-            if veredito.decisao is DecisaoRevisor.PERMITIR:
+            if veredito.decisao is DecisaoRevisor.PERMITIR and obrigatorio is None:
                 await _registrar(contexto, proposta, resumo, None)
                 return None
             avaliacao = {"modelo_revisor": True, **veredito.model_dump(mode="json")}
-            dano = veredito.motivo or dano
+            if veredito.decisao is DecisaoRevisor.PERMITIR:
+                # só chega aqui com cartão obrigatório: o motivo do juiz é o aval, não o risco
+                from app.revisor.decisoes import DANO_DO_CARTAO_OBRIGATORIO
+
+                dano = DANO_DO_CARTAO_OBRIGATORIO[str(obrigatorio)]
+                avaliacao["motivo_do_juiz"] = avaliacao.get("motivo")
+                avaliacao["motivo"] = dano
+            else:
+                dano = veredito.motivo or dano
             quem_recebe = veredito.quem_recebe
+        if obrigatorio is not None:
+            avaliacao["cartao_obrigatorio"] = obrigatorio
         aprovacao_id = await _abrir_cartao(contexto, acao, avaliacao, resumo, dano, quem_recebe)
         status = StatusAprovacao.PENDENTE
     else:
@@ -446,14 +463,15 @@ async def conferir_acao(
         decisao = DecisaoAprovacao.NEGAR
     if str(decisao) in (DecisaoAprovacao.NEGAR.value, StatusAprovacao.NEGADA.value, "expirada"):
         return NEGADO
-    from app.revisor.decisoes import e_envio
+    from app.revisor.decisoes import cartao_obrigatorio, e_envio
 
-    if e_envio(acao):
+    envio = e_envio(acao)
+    if envio or cartao_obrigatorio(acao) is not None:
         from app.modelos.tabelas import RegistroAcao
         from app.revisor.acoes import registrar_acao
 
-        # A reserva é confirmada antes da chamada externa. Se o destino recebeu o envio e
-        # a resposta se perdeu, uma repetição deste job não envia de novo.
+        # A reserva é confirmada antes da chamada externa. Se o destino recebeu o envio (ou a
+        # ação destrutiva rodou) e a resposta se perdeu, uma repetição deste job não repete.
         async with abrir_sessao() as sessao:
             decisao_gravada = await sessao.scalar(
                 select(Aprovacao.status).where(Aprovacao.id == aprovacao_id).with_for_update()
@@ -464,7 +482,12 @@ async def conferir_acao(
                 select(RegistroAcao.id).where(RegistroAcao.aprovacao_id == aprovacao_id).limit(1)
             )
             if usado:
-                return "Esta aprovação de envio já foi usada. Confira o destino antes de continuar."
+                if envio:
+                    return (
+                        "Esta aprovação de envio já foi usada. "
+                        "Confira o destino antes de continuar."
+                    )
+                return "Esta aprovação já foi usada. Confira o resultado antes de repetir a ação."
             await registrar_acao(
                 sessao,
                 contexto.usuario_id,

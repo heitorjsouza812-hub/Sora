@@ -270,7 +270,6 @@ RISCO_BAIXO = {
 RISCO_NAO_BAIXO = {
     "comando": _acao("executar_comando", comando="rm -rf /tmp/x"),
     "conector que escreve": _acao("mcp__notion__create_page", titulo="x"),
-    "e-mail": _acao("mcp__gmail__send_email", para="a@b.com"),
     "computador virtual abrindo programa": _acao(
         "computador_agir", alvo="virtual", acoes=[{"tipo": "abrir", "programa": "navegador"}]
     ),
@@ -298,6 +297,15 @@ def test_automatico_pergunta_o_resto_e_total_aprova(caso: str) -> None:
     assert not aprova_sozinho("perguntar", acao)
     assert not aprova_sozinho("automatico", acao, perfil_tem_login=False), caso
     assert aprova_sozinho("total", acao), caso
+
+
+def test_nem_o_total_aprova_e_mail() -> None:
+    """Desde 2026-11-28 todo envio abre o cartão, também no "Acesso total" (o e-mail saiu de
+    ``RISCO_NAO_BAIXO``, onde o total aprovava). Casos completos em
+    ``test_envio_sempre_cartao.py``."""
+    acao = _acao("mcp__gmail__send_email", para="a@b.com")
+    for modo in MODOS:
+        assert not aprova_sozinho(modo, acao), modo
 
 
 def test_modo_desconhecido_vale_perguntar() -> None:

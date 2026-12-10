@@ -6,6 +6,8 @@ virtual do bot. Nunca vira permissão permanente:
 
 - mudar as próprias instruções (``propor_instrucoes``) e as demais ferramentas de cartão fixo;
 - envio externo (e-mail, mensagem, post): o cartão é Enviar/Descartar;
+- envio ou ação destrutiva pela regra de ``cartao_obrigatorio`` (sempre abre o cartão, então uma
+  regra permanente nunca seria usada);
 - domínio novo em perfil logado, sugestão de melhoria, retomar o PC, alerta de programa
   bloqueado;
 - ``computador_agir`` no PC do usuário (o cartão por programa é que libera; "sempre" no PC
@@ -68,6 +70,85 @@ def e_envio(acao: dict[str, Any]) -> bool:
     return bool(_ENVIO.search(nome_real(acao)))
 
 
+# ---------- cartão obrigatório: envio para fora e ação destrutiva ----------
+#
+# Decisão do Heitor de 2026-11-28 (``STATUS.md``; plano de correções §4.2 passo 4): todo envio
+# para fora (e-mail, mensagem, publicação, envio por conector/MCP) e toda ação destrutiva abrem
+# o cartão "Precisa de você", mesmo quando o pedido do usuário já cita o destino. A decisão é
+# daqui, em código: o juiz do revisor só pode endurecer (pedir cartão), nunca liberar; nenhum
+# modo de permissão aprova sozinho; uma regra "Sempre permitir" não libera nem é oferecida.
+
+_VERBOS_DE_LEITURA = frozenset(
+    {
+        "get", "list", "search", "find", "read", "fetch", "query", "view",
+        "buscar", "listar", "ler", "obter", "consultar", "ver", "pesquisar", "procurar",
+    }
+)  # fmt: skip
+"""Os mesmos verbos de ``politica._SOMENTE_LEITURA``. Nome que **começa** por um deles é leitura
+cujo substantivo pode coincidir com um verbo daqui (``get_post``, ``get_reply``,
+``list_sent_messages``): essas seguem com a política de antes, sem cartão a mais."""
+
+_VERBOS_DE_ENVIO = frozenset(
+    {
+        "send", "post", "reply", "publish", "tweet", "retweet", "forward", "share", "invite",
+        "notify", "broadcast", "submit",
+        "enviar", "responder", "postar", "publicar", "mandar", "encaminhar", "compartilhar",
+        "convidar", "notificar", "divulgar", "submeter",
+    }
+)  # fmt: skip
+"""Manda algo para fora em nome do usuário: e-mail, mensagem, post, convite, compartilhamento."""
+
+_VERBOS_DESTRUTIVOS = frozenset(
+    {
+        "delete", "del", "remove", "rm", "rmdir", "destroy", "drop", "purge", "wipe", "erase",
+        "truncate", "trash", "unlink", "uninstall", "overwrite",
+        "apagar", "remover", "excluir", "deletar", "destruir", "eliminar", "esvaziar",
+        "desinstalar", "sobrescrever", "descartar",
+    }
+)  # fmt: skip
+"""Apaga, sobrescreve ou desinstala: pode não ter volta."""
+
+_CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+_SEPARADORES = re.compile(r"[_\-.\s/:]+")
+
+DANO_DO_CARTAO_OBRIGATORIO = {
+    "envio": "Vai mandar algo para fora em seu nome; só sai com o seu sim.",
+    "destrutivo": "Apaga ou sobrescreve algo que pode não ter volta; só acontece com o seu sim.",
+}
+"""Texto do cartão quando o juiz não deu motivo de risco (ele disse PERMITIR)."""
+
+
+def _palavras_do_nome(nome: str) -> list[str]:
+    """``mcp__gmail__sendEmail`` → ``["send", "email"]`` (só a parte depois do último ``__``)."""
+    base = _CAMEL.sub("_", nome.split("__")[-1])
+    return [p for p in _SEPARADORES.split(base.lower()) if p]
+
+
+def cartao_obrigatorio(acao: Any) -> str | None:
+    """``"envio"`` ou ``"destrutivo"`` quando a ação **sempre** abre o cartão; ``None`` = segue a
+    política de antes (juiz, regra, modo).
+
+    Decide pelo nome da ferramenta de verdade (conector pelo catálogo ou por ``chamar_conector``
+    leva o nome no ``id``), em ``snake_case``, ``camelCase``, ``kebab-case`` ou com ponto. Cartões
+    com ``tipo`` próprio (domínio, PC, sugestão…) têm regra própria, exceto ``rascunho_envio``.
+    """
+    if not isinstance(acao, dict):
+        return None
+    tipo = acao.get("tipo")
+    if tipo == "rascunho_envio":
+        return "envio"
+    if tipo is not None or acao.get("ferramenta") == "propor_instrucoes":
+        return None
+    palavras = _palavras_do_nome(nome_real(acao))
+    if not palavras or palavras[0] in _VERBOS_DE_LEITURA:
+        return None
+    if any(p in _VERBOS_DE_ENVIO for p in palavras):
+        return "envio"
+    if any(p in _VERBOS_DESTRUTIVOS for p in palavras):
+        return "destrutivo"
+    return None
+
+
 def _generica(ferramenta: str) -> bool:
     """Ferramenta que faz "qualquer coisa" conforme os argumentos (regra vazia libera tudo)."""
     from app.revisor.politica import REVISADAS
@@ -90,7 +171,11 @@ def condicao_da_regra(acao: Any) -> dict[str, Any] | None:
     ferramenta = acao.get("ferramenta")
     if not isinstance(ferramenta, str) or not ferramenta.strip():
         return None
-    if politica_da_ferramenta(ferramenta) is Politica.CARTAO_FIXO or e_envio(acao):
+    if (
+        politica_da_ferramenta(ferramenta) is Politica.CARTAO_FIXO
+        or e_envio(acao)
+        or cartao_obrigatorio(acao) is not None
+    ):
         return None
     bruta = acao.get("condicao")
     condicao = dict(bruta) if isinstance(bruta, dict) else {}
@@ -128,7 +213,8 @@ def aceita_sempre(acao: Any, agente_id: UUID | None) -> bool:
 #
 # Em nenhum modo passam sozinhos os **bloqueios absolutos** (``bloqueio_absoluto``), as
 # ferramentas de cartão fixo (criar bot, mudar instruções, esquecer memória, apagar habilidade,
-# adicionar servidor MCP) e nada de rotina sem supervisão. Quem aplica: ``revisor/execucao.py``
+# adicionar servidor MCP), envio para fora e ação destrutiva (``cartao_obrigatorio``) e nada de
+# rotina sem supervisão. Quem aplica: ``revisor/execucao.py``
 # (cartões do revisor) e ``computador/pc_usuario.py`` (cartão por programa do PC, só no total).
 
 MODOS_PERMISSAO = ("perguntar", "automatico", "total")
@@ -275,13 +361,15 @@ def risco_baixo(acao: Any, *, perfil_tem_login: bool = True) -> bool:
       arrastar).
 
     ``perfil_tem_login`` vem do perfil do bot; na dúvida é ``True`` (falha fechada). Bloqueio
-    absoluto e envio externo nunca são risco baixo.
+    absoluto, envio externo e ação destrutiva nunca são risco baixo.
     """
     from app.revisor.politica import parece_somente_leitura
 
     if not isinstance(acao, dict) or bloqueio_absoluto(acao) is not None:
         return False
     if acao.get("tipo") in TIPOS_SO_UMA_VEZ or e_envio(acao):
+        return False
+    if cartao_obrigatorio(acao) is not None:
         return False
     ferramenta = str(acao.get("ferramenta") or "")
     real = nome_real(acao)
@@ -303,14 +391,17 @@ def aprova_sozinho(
 ) -> bool:
     """O modo da conversa dispensa o cartão desta ação?
 
-    ``perguntar`` nunca; rotina sem supervisão nunca; bloqueio absoluto e cartão fixo nunca;
-    ``total`` sim; ``automatico`` só com ``risco_baixo``.
+    ``perguntar`` nunca; rotina sem supervisão nunca; bloqueio absoluto, cartão fixo, envio para
+    fora e ação destrutiva (``cartao_obrigatorio``) nunca; ``total`` sim; ``automatico`` só com
+    ``risco_baixo``.
     """
     from app.revisor.politica import Politica, politica_da_ferramenta
 
     if sem_supervisao or modo not in {"automatico", "total"}:
         return False
     if not isinstance(acao, dict) or bloqueio_absoluto(acao) is not None:
+        return False
+    if cartao_obrigatorio(acao) is not None:
         return False
     ferramenta = str(acao.get("ferramenta") or "")
     if ferramenta and politica_da_ferramenta(ferramenta) is Politica.CARTAO_FIXO:
