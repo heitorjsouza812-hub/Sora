@@ -28,6 +28,12 @@ Ordem dos PRs (todos contra `onda3`, CI verde, revisão cruzada):
 2. `refactor/tabela-papeis` (passo 3): uma tabela só de papel → ferramentas e de `FERRAMENTAS_COM_CERCA`. **Codex** (revisão do Claude).
 3. `feat/gateway` (passos 1, 2): `backend/app/gateway/`, registro, catálogo e MCP chamam `gateway.executar`; metadado "abre o próprio cartão" no catálogo; teste de varredura.
 4. `feat/gateway-ledger` (passos 5, 6, 7, 10): migração 0028, `acao_hash`, uso único, ledger.
+**O PR3 precisa cobrir antes do G1 (achados da revisão do Codex no PR #19, 2026-12-11):**
+- `navegador_acao` com `clicar`, tecla ou lote por ref (por exemplo, um botão "Enviar") é autorizado com 0 cartões com o juiz PERMITIR e em "Acesso total" (`navegador/arvore/ferramentas.py:89`, `revisor/execucao.py:404`).
+- `executar_comando` com `com_internet` passa sem cartão (`computador/__init__.py:110`). O gateway tem de exigir cartão para comando que pode ter efeito externo.
+
+**Pendência nova (não bloqueia):** `tests/integracao/test_fase_b_robustez.py::test_rumo_provedor_fora_do_ar_nao_impede_o_cartao_de_grupo` é instável no CI (rodada 48677404803). Causa provável, pelo Codex: uma corrida que já existia, em que a proposta de grupo aparece antes de a mensagem ser gravada.
+
 5. `feat/mcp-politica` (passos 8, 9): classificação por conector (API do Codex, UI do Claude) e MCP em paralelo.
 6. Testes do §4.3 + 20× + contagem de cartões igual ao G0 → **G1**.
 
