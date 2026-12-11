@@ -96,8 +96,8 @@ async def _tem_modelo_de_imagem(sessao: Any, usuario_id: UUID) -> bool:
 
 async def _obter_plano(ctx: dict[str, Any], sessao: Any, cadeia: Cadeia) -> Plano:
     """Chama o planejador (N3) pelo seletor; tenta os modelos em ordem ate um plano valido."""
-    from app.agentes.montagem import FERRAMENTAS_POR_PAPEL
     from app.agentes.prompts import carregar_prompt, preencher
+    from app.ferramentas.permissoes import FERRAMENTAS_POR_PAPEL
     from app.orquestrador.modelos import modelos_do_papel
 
     pedido = await sessao.scalar(select(Mensagem.conteudo).where(Mensagem.id == cadeia.pedido_id))

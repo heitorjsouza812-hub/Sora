@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agentes.aparencia import escolher_cor, escolher_nome
-from app.ferramentas.permissoes import FERRAMENTAS_POR_PAPEL
+from app.ferramentas.permissoes import ferramentas_do_agente
 from app.modelos.tabelas import Agente, RascunhoBot, Usuario
 
 
@@ -81,7 +81,7 @@ async def dados_sugeridos(
         "funcao": (funcao or primeira[:80] or "Assistente especializado").strip(),
         "cor": escolher_cor(cores),
         "instrucoes": descricao.strip(),
-        "ferramentas": list(FERRAMENTAS_POR_PAPEL["individual"]),
+        "ferramentas": ferramentas_do_agente("individual"),
         "rotina": None,
     }
 

@@ -12,6 +12,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
+from app.bots_compartilhados import BotRetrato, escrever_zip
 from app.modelos.tabelas import Agente, Habilidade, Rotina, Usuario
 from tests.integracao.relogio_base import Mundo, mundo, servicos_relogio  # noqa: F401
 from tests.integracao.test_fase_b_pronto import entrar
@@ -170,3 +171,36 @@ async def test_compartilhar_importar_exportar_e_desligar(mundo: Mundo) -> None:
         assert (await cliente.delete(rota, headers=dono)).status_code == 204
         assert (await cliente.get(f"/v1/publico/bots/{trocado['codigo']}")).status_code == 404
         assert (await cliente.get(rota, headers=dono)).json() is None
+
+
+async def test_criar_e_importar_bot_preservam_permissoes_padrao(mundo: Mundo) -> None:
+    padrao = ["falar", "perguntar", "ler_anexo", "buscar_web", "ler_pagina", "escrever_arquivo"]
+    internas = ["canal_historico", "canal_delegar", "canal_transferir", "canal_resultado"]
+    async with httpx.AsyncClient(base_url=mundo.url, timeout=30) as cliente:
+        auth = await entrar(cliente, mundo.fabrica, "permissoes-bot@exemplo.com")
+        criado = await cliente.post(
+            "/v1/agentes", headers=auth, json={"descricao": "Revisar texto"}
+        )
+        assert criado.status_code == 201, criado.text
+        assert criado.json()["ferramentas"] == padrao
+
+        for nome in internas:
+            patch = await cliente.patch(
+                f"/v1/agentes/{criado.json()['id']}", headers=auth, json={"ferramentas": [nome]}
+            )
+            assert patch.status_code == 422, patch.text
+
+        for ferramentas in ([], internas, ["buscar_web", *internas]):
+            zip_bot = escrever_zip(BotRetrato(nome="Copiado", ferramentas=ferramentas))
+            importado = await cliente.post(
+                "/v1/bots/importar",
+                headers=auth,
+                files={"arquivo": ("bot.zip", zip_bot, "application/zip")},
+            )
+            assert importado.status_code == 201, importado.text
+            async with mundo.fabrica() as sessao:
+                agente = await sessao.get(Agente, UUID(importado.json()["agente_id"]))
+                assert agente is not None
+                assert agente.ferramentas == (
+                    ["buscar_web"] if "buscar_web" in ferramentas else padrao
+                )

@@ -5,22 +5,11 @@ import asyncio
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field, field_validator
 
-from app.ferramentas.permissoes import FERRAMENTAS_POR_PAPEL
+from app.ferramentas.permissoes import FERRAMENTAS_NAVEGADOR_PARA_SUGESTAO, ferramentas_do_agente
 from app.llm.fabrica import criar_chat_model
 from app.seletor.repositorio import config_do_provedor, contexto_do_usuario
 from app.seletor.seletor import escolher_modelos
 from app.seletor.tipos import PapelModelo
-
-NAVEGADOR = [
-    "navegador_abrir",
-    "navegador_observar",
-    "navegador_acao",
-    "navegador_procurar",
-    "navegador_esperar",
-    "navegador_tecla",
-    "navegador_elemento",
-    "navegador_lote",
-]
 
 
 class SugestaoBot(BaseModel):
@@ -42,9 +31,9 @@ async def sugerir_bot(sessao, usuario_id, descricao, escolha=None):
     raciocínio dessa chamada; sem ela, o seletor de sempre. Qualquer falha usa as regras locais."""
     from app.api.agentes import FERRAMENTAS_CONHECIDAS, _validar_ferramentas
 
-    base = list(FERRAMENTAS_POR_PAPEL["individual"])
+    base = ferramentas_do_agente("individual")
     web = any(t in descricao.casefold() for t in ("http", "site", "naveg", "página", "pagina"))
-    obrigatorias = [*NAVEGADOR, "ler_pagina"] if web else []
+    obrigatorias = [*FERRAMENTAS_NAVEGADOR_PARA_SUGESTAO, "ler_pagina"] if web else []
     fallback = {"ferramentas": list(dict.fromkeys(base + obrigatorias))}
     try:
         contexto = await contexto_do_usuario(sessao, usuario_id)

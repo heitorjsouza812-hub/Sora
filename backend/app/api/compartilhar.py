@@ -370,9 +370,9 @@ async def importar_retrato(
 
 
 def _ferramentas_padrao() -> list[str]:
-    from app.ferramentas.permissoes import FERRAMENTAS_POR_PAPEL
+    from app.ferramentas.permissoes import ferramentas_do_agente
 
-    return list(FERRAMENTAS_POR_PAPEL["individual"])
+    return ferramentas_do_agente("individual")
 
 
 async def _limite_importar(redis: Redis, usuario_id: UUID) -> None:

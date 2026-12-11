@@ -8,6 +8,7 @@ diverge, o teste diz qual nome ficou de fora.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import re
 from importlib import import_module
@@ -16,13 +17,17 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
+from app.agentes import montagem
 from app.agentes.ancora import FERRAMENTAS_DA_ANCORA
 from app.agentes.ferramentas_do_turno import ESSENCIAIS, GRUPOS_ESCONDIDOS
-from app.agentes.montagem import FERRAMENTAS_NAVEGADOR
-from app.agentes.montagem import FERRAMENTAS_POR_PAPEL as POR_PAPEL_MONTAGEM
+from app.agentes.middleware import cerca
 from app.api.agentes import FERRAMENTAS_CONHECIDAS
-from app.ferramentas import rotulos
-from app.ferramentas.permissoes import FERRAMENTAS_POR_PAPEL as POR_PAPEL_API
+from app.ferramentas import permissoes, rotulos
+from app.ferramentas.permissoes import (
+    FERRAMENTAS_COM_CERCA,
+    FERRAMENTAS_POR_PAPEL,
+    ferramentas_configuraveis_do_papel,
+)
 from app.ferramentas.registro import (
     ESQUEMAS,
     FERRAMENTAS_QUE_ENCERRAM,
@@ -149,11 +154,57 @@ def test_ferramentas_que_encerram_existem() -> None:
     assert FERRAMENTAS_QUE_ENCERRAM <= set(ESQUEMAS)
 
 
+def test_tabelas_de_permissoes_sao_definidas_apenas_no_modulo_canonico() -> None:
+    backend = RAIZ / "backend"
+    canonico = Path("app/ferramentas/permissoes.py")
+    definicoes: dict[str, list[Path]] = {
+        "FERRAMENTAS_POR_PAPEL": [],
+        "FERRAMENTAS_COM_CERCA": [],
+        "FERRAMENTAS_NAVEGADOR": [],
+    }
+    # FERRAMENTAS_DA_ANCORA acrescenta ferramentas à montagem e tem outra finalidade.
+    listas = {
+        permissoes.FERRAMENTAS_COM_CERCA: "FERRAMENTAS_COM_CERCA",
+        frozenset(permissoes.FERRAMENTAS_NAVEGADOR): "FERRAMENTAS_NAVEGADOR",
+        frozenset(permissoes.FERRAMENTAS_NAVEGADOR_PARA_SUGESTAO): (
+            "FERRAMENTAS_NAVEGADOR_PARA_SUGESTAO"
+        ),
+    }
+    papeis_em_listas = {papel: list(nomes) for papel, nomes in FERRAMENTAS_POR_PAPEL.items()}
+    for pacote in ("app", "workers"):
+        for arquivo in (backend / pacote).rglob("*.py"):
+            relativo = arquivo.relative_to(backend)
+            arvore = ast.parse(arquivo.read_text(encoding="utf-8"), filename=str(relativo))
+            for no in ast.walk(arvore):
+                if (
+                    isinstance(no, ast.Name)
+                    and isinstance(no.ctx, ast.Store)
+                    and no.id in definicoes
+                ):
+                    definicoes[no.id].append(relativo)
+                if relativo == canonico or not isinstance(
+                    no, (ast.Dict, ast.List, ast.Set, ast.Tuple)
+                ):
+                    continue
+                try:
+                    valor = ast.literal_eval(no)
+                except ValueError:
+                    continue  # A expressão contém nomes ou chamadas, não é uma cópia literal.
+                if valor in (FERRAMENTAS_POR_PAPEL, papeis_em_listas):
+                    pytest.fail(f"{relativo}:{no.lineno}: cópia literal de FERRAMENTAS_POR_PAPEL")
+                if isinstance(valor, (list, set, tuple)) and all(isinstance(n, str) for n in valor):
+                    tabela = listas.get(frozenset(valor))
+                    assert tabela is None, f"{relativo}:{no.lineno}: cópia literal de {tabela}"
+    for nome, arquivos in definicoes.items():
+        assert arquivos == [canonico], (nome, arquivos)
+    assert montagem.FERRAMENTAS_POR_PAPEL is permissoes.FERRAMENTAS_POR_PAPEL
+    assert montagem.FERRAMENTAS_NAVEGADOR is permissoes.FERRAMENTAS_NAVEGADOR
+
+
 def test_tabelas_por_papel_so_citam_ferramentas_registradas() -> None:
-    for tabela in (POR_PAPEL_MONTAGEM, POR_PAPEL_API):
-        for papel, nomes in tabela.items():
-            ausentes = set(nomes) - set(ESQUEMAS)
-            assert not ausentes, f"{papel}: {sorted(ausentes)} não estão no registro"
+    for papel, nomes in FERRAMENTAS_POR_PAPEL.items():
+        ausentes = set(nomes) - set(ESQUEMAS)
+        assert not ausentes, f"{papel}: {sorted(ausentes)} não estão no registro"
     for papel, nomes in FERRAMENTAS_DA_ANCORA.items():
         assert not (set(nomes) - set(ESQUEMAS)), papel
     assert not (set(ESSENCIAIS) - set(ESQUEMAS))
@@ -163,7 +214,7 @@ def test_tabelas_por_papel_so_citam_ferramentas_registradas() -> None:
 def test_todo_nome_que_o_bot_recebe_por_papel_e_validavel_no_patch() -> None:
     """O app manda de volta a lista inteira do bot no PATCH: nada que o bot já recebe pode dar
     422 só porque a API não o conhece."""
-    esperados = set(POR_PAPEL_API["individual"]) | set(FERRAMENTAS_NAVEGADOR)
+    esperados = set(FERRAMENTAS_POR_PAPEL["individual"])
     faltam = esperados - FERRAMENTAS_CONHECIDAS
     assert not faltam, sorted(faltam)
     assert {"computador_observar", "computador_agir"} <= FERRAMENTAS_CONHECIDAS
@@ -175,9 +226,20 @@ def test_conhecidas_so_citam_ferramentas_registradas() -> None:
     assert not fantasmas, sorted(fantasmas)
 
 
+def test_ferramentas_internas_de_canal_nao_entram_na_api_de_bots() -> None:
+    assert not any(nome.startswith("canal_") for nome in FERRAMENTAS_CONHECIDAS)
+    assert ferramentas_configuraveis_do_papel("canal") == ()
+    assert ferramentas_configuraveis_do_papel("individual_minimo") == ()
+
+
+def test_cerca_contem_as_mesmas_ferramentas_do_middleware() -> None:
+    assert cerca.FERRAMENTAS_COM_CERCA is permissoes.FERRAMENTAS_COM_CERCA
+    assert FERRAMENTAS_COM_CERCA == {"buscar_web", "ler_pagina", "ler_anexo", "chamar_conector"}
+
+
 def test_ferramentas_perigosas_nao_podem_ser_dadas_ao_bot_pela_api() -> None:
     for nome in ("executar_comando", "adicionar_servidor_mcp", "propor_grupo", "criar_agente"):
-        assert nome not in FERRAMENTAS_CONHECIDAS or nome in POR_PAPEL_API["sora"], nome
+        assert nome not in FERRAMENTAS_CONHECIDAS or nome in FERRAMENTAS_POR_PAPEL["sora"], nome
 
 
 def test_app_so_usa_nomes_de_ferramenta_que_existem_no_backend() -> None:

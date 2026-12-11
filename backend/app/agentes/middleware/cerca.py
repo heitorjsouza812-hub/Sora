@@ -1,8 +1,8 @@
 """Cerca de dado não confiável (03-prompts, "cerca de dado não confiável";
 especificação §4).
 
-Todo resultado de ``buscar_web``, ``ler_pagina``, ``ler_anexo`` (e
-``chamar_conector`` na fase 3) entra em ``<dado_externo origem="...">``, depois
+Todo resultado de ``buscar_web``, ``ler_pagina``, ``ler_anexo`` e
+``chamar_conector`` entra em ``<dado_externo origem="...">``, depois
 de neutralizar qualquer ``<dado_externo`` que já venha no conteúdo.
 """
 
@@ -15,8 +15,7 @@ from langchain.agents.middleware import AgentMiddleware, ToolCallRequest
 from langchain_core.messages import ToolMessage
 
 from app.agentes.prompts import cercar
-
-FERRAMENTAS_COM_CERCA = frozenset({"buscar_web", "ler_pagina", "ler_anexo", "chamar_conector"})
+from app.ferramentas.permissoes import FERRAMENTAS_COM_CERCA
 
 
 class MiddlewareCerca(AgentMiddleware):

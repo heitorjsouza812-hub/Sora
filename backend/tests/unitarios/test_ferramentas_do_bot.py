@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from app.agentes.ferramentas_do_turno import nomes_diretos
 from app.agentes.montagem import ContextoAgente, nomes_das_ferramentas
-from app.ferramentas.permissoes import ferramentas_do_bot
+from app.ferramentas.permissoes import FERRAMENTAS_NAVEGADOR, ferramentas_do_bot
 
 
 def _contexto(papel: str, ferramentas_do_bot: list[str] | None) -> ContextoAgente:
@@ -25,8 +25,31 @@ def test_bot_sem_buscar_web_nao_pesquisa() -> None:
 
 
 def test_bot_antigo_sem_lista_continua_com_o_padrao() -> None:
-    assert "buscar_web" in ferramentas_do_bot([])
-    assert "buscar_web" in ferramentas_do_bot(None)
+    padrao = ["falar", "perguntar", "ler_anexo", "buscar_web", "ler_pagina", "escrever_arquivo"]
+    assert ferramentas_do_bot([]) == ferramentas_do_bot(None) == padrao
+    assert not any(
+        nome.startswith("navegador_") for nome in nomes_das_ferramentas(_contexto("individual", []))
+    )
+
+
+def test_montagem_preserva_navegador_por_papel() -> None:
+    for papel in (
+        "sora",
+        "pesquisador",
+        "verificador",
+        "individual",
+        "redator",
+        "designer",
+        "canal",
+    ):
+        nomes = nomes_das_ferramentas(_contexto(papel, None))
+        navegador = [nome for nome in nomes if nome.startswith("navegador_")]
+        if papel == "individual":
+            assert navegador == [*FERRAMENTAS_NAVEGADOR, "navegador_pedir_senha"]
+        elif papel in ("sora", "pesquisador", "verificador"):
+            assert navegador == list(FERRAMENTAS_NAVEGADOR), papel
+        else:
+            assert not navegador, papel
 
 
 def test_lista_do_bot_sempre_tem_falar_e_perguntar_e_as_implicitas() -> None:
