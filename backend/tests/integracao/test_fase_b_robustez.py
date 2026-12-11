@@ -72,6 +72,7 @@ from tests.integracao.test_fase_b_pronto import (
     ler_sse,
     servicos_fase_b,
 )
+from workers.cadeia import FALHA_DA_CADEIA
 from workers.configuracao import WorkerSettings
 
 pytestmark = pytest.mark.integracao
@@ -589,10 +590,13 @@ async def test_cota_do_dia_na_etapa_da_cadeia_diz_cota_diaria(
         assert "cota diária" in etapa.erro and "por minuto" not in etapa.erro
 
 
-async def test_planejador_com_erro_vira_falhou_com_evento(ambiente_http: AmbienteHttp) -> None:
+async def test_planejador_com_erro_vira_falhou_com_evento(
+    ambiente_http: AmbienteHttp, caplog: pytest.LogCaptureFixture
+) -> None:
     """B1: planejar_cadeia nunca fica preso em `planejando`: plano inválido -> `falhou`."""
     amb = ambiente_http
-    amb.provedor.responder = lambda corpo, n: completar_texto("não sei planejar isso")
+    resposta_invalida = "resposta inválida com conteúdo privado de teste"
+    amb.provedor.responder = lambda corpo, n: completar_texto(resposta_invalida)
     async with httpx.AsyncClient(base_url=amb.url_api, timeout=60) as cliente:
         auth, usuario_id = await usuario_com_modelo_http(amb, cliente, "planejador@exemplo.com")
         conversa_id, cadeia_id, _ = await _cadeia_e_etapa(
@@ -607,12 +611,20 @@ async def test_planejador_com_erro_vira_falhou_com_evento(ambiente_http: Ambient
             limite_s=LIMITE_S,
         )
         assert any(n == "mensagem.fim" for n, _ in eventos)
+        assert any(n == "mensagem.delta" and d["texto"] == FALHA_DA_CADEIA for n, d in eventos)
+        assert eventos[-1][1]["cadeia_id"] == str(cadeia_id)
         mensagens = (
             await cliente.get(f"/v1/conversas/{conversa_id}/mensagens", headers=auth)
         ).json()
-        assert any("Não consegui concluir" in m["conteudo"] for m in mensagens)
+        assert any(m["conteudo"] == FALHA_DA_CADEIA for m in mensagens)
     async with amb.fabrica() as sessao:
         assert (await sessao.get(Cadeia, cadeia_id)).status == StatusCadeia.FALHOU
+    logs = [r for r in caplog.records if r.name == "workers.cadeia"]
+    assert any(
+        str(cadeia_id) in r.getMessage() and "ValidationError" in r.getMessage() for r in logs
+    )
+    assert any(str(cadeia_id) in r.getMessage() and r.levelname == "ERROR" for r in logs)
+    assert resposta_invalida not in caplog.text
 
 
 async def test_erro_do_provedor_dentro_da_etapa(ambiente_http: AmbienteHttp) -> None:
