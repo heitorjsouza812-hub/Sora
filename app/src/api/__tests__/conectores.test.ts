@@ -5,7 +5,7 @@ vi.mock('../cliente', async (importar) => ({ ...(await importar<typeof import('.
 
 import { ErroApi } from '../cliente';
 import {
-  atualizarFerramentasDoConector, classificarFerramenta, falhaDaClassificacao, ferramentaEscreve, listarFerramentasDoConector, precisaConfirmarEscrita,
+  atualizarFerramentasDoConector, classificarFerramenta, falhaDaClassificacao, ferramentaEscreve, listarFerramentasDoConector, precisaConfirmar,
 } from '../conectores';
 
 describe('cliente da classificação de ferramentas (contrato do STATUS.md)', () => {
@@ -23,14 +23,13 @@ describe('cliente da classificação de ferramentas (contrato do STATUS.md)', ()
     expect(api.put).toHaveBeenLastCalledWith('/v1/conectores/c1/ferramentas/apagar', { politica: 'liberada_em_rotina', assinatura: 'xyz', confirmar_escrita: true });
   });
 
-  it('só dispensa a confirmação quando a sugestão é leitura (na dúvida, pede)', () => {
+  it('"Liberada em rotina" sempre pede confirmação; a sugestão só muda o texto', () => {
+    expect(precisaConfirmar('liberada_em_rotina')).toBe(true);
+    expect(precisaConfirmar('leitura')).toBe(false);
+    expect(precisaConfirmar('precisa_de_voce')).toBe(false);
     expect(ferramentaEscreve({ sugestao: 'leitura' })).toBe(false);
     expect(ferramentaEscreve({ sugestao: 'precisa_de_voce' })).toBe(true);
     expect(ferramentaEscreve({ sugestao: null })).toBe(true);
-    expect(precisaConfirmarEscrita({ sugestao: null }, 'liberada_em_rotina')).toBe(true);
-    expect(precisaConfirmarEscrita({ sugestao: 'leitura' }, 'liberada_em_rotina')).toBe(false);
-    expect(precisaConfirmarEscrita({ sugestao: null }, 'leitura')).toBe(false);
-    expect(precisaConfirmarEscrita({ sugestao: null }, 'precisa_de_voce')).toBe(false);
   });
 
   it('traduz 409, 404 e 422 do PUT', () => {

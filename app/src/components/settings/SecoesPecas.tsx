@@ -132,6 +132,12 @@ export function SecaoConectores() {
   const [doLink] = useState(() => typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('conector'));
   const [aberto, setAberto] = useState<string | null>(doLink);
   const [versaoFerramentas, setVersaoFerramentas] = useState(0);
+  // o link vale uma vez: sai da URL para a lista não reabrir sozinha ao voltar para esta aba
+  useEffect(() => {
+    if (!doLink) return;
+    const u = new URL(window.location.href); u.searchParams.delete('conector');
+    window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash);
+  }, [doLink]);
   const criar = async (ev: FormEvent) => {
     ev.preventDefault();
     const ok = await acao.rodar(() => pecas.criarConector({ nome: nome.trim(), url: url.trim(), ...(chave.trim() && valor ? { cabecalhos: { [chave.trim()]: valor } } : {}) }));
@@ -142,9 +148,9 @@ export function SecaoConectores() {
     setTeste(t => ({ ...t, [id]: r.ok ? `Funcionou: ${r.ferramentas.length} ferramenta(s).` : `Falhou: ${r.erro ?? 'sem detalhe'}` }));
     setVersaoFerramentas(v => v + 1); // o teste também confere a lista de ferramentas
   });
-  return <Secao titulo="Conectores" texto="Apps e servidores MCP que dão mais ferramentas aos bots. No servidor próprio, só endereços https públicos; os cabeçalhos (chaves de acesso) ficam guardados no servidor e nunca voltam para esta tela.">
+  return <Secao titulo="Conectores" texto="Apps e servidores que dão mais ferramentas aos bots. No servidor próprio, só endereços https públicos; os cabeçalhos (chaves de acesso) ficam guardados no servidor e nunca voltam para esta tela.">
     <AppsConectaveis aoConectar={() => void recarregar()} />
-    <h3 className="pc-subtitulo">Outro servidor MCP</h3>
+    <h3 className="pc-subtitulo">Outro servidor</h3>
     <form className="pc-form pc-form-coluna" onSubmit={ev => void criar(ev)}>
       <Input rotulo="Nome" value={nome} onChange={e => setNome(e.target.value)} maxLength={60} />
       <Input rotulo="Endereço (https)" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://servidor.exemplo.com/mcp" />

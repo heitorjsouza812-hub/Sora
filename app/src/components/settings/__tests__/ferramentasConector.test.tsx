@@ -40,12 +40,21 @@ beforeEach(() => {
 afterEach(() => { Object.values(api).forEach(f => f.mockReset()); window.history.replaceState(null, '', '/'); });
 
 const chamadasGet = (caminho: string) => api.get.mock.calls.filter(([c]) => c === caminho).length;
+const campo = (lista: HTMLElement, nome: string) => within(lista).getByLabelText(`Como os bots usam ${nome}`) as HTMLSelectElement;
 
 async function abrirFerramentas() {
   render(<SecaoConectores />);
   await screen.findByText('Docs');
   fireEvent.click(screen.getByRole('button', { name: 'Ferramentas' }));
-  return screen.findByRole('region', { name: 'Ferramentas de Docs' });
+  const lista = await screen.findByRole('region', { name: 'Ferramentas de Docs' });
+  await within(lista).findByText('listar_pastas');
+  return lista;
+}
+
+/** Escolhe no campo e toca em Salvar (a escolha só vale depois disso). */
+function escolherESalvar(lista: HTMLElement, nome: string, valor: string) {
+  fireEvent.change(campo(lista, nome), { target: { value: valor } });
+  fireEvent.click(within(lista).getByRole('button', { name: `Salvar ${nome}` }));
 }
 
 describe('Conectores → ferramentas de cada conector', () => {
@@ -54,6 +63,7 @@ describe('Conectores → ferramentas de cada conector', () => {
     expect(await screen.findByText(/2 ferramenta\(s\) sem revisão/)).toBeTruthy();
     expect(screen.getByText(/rotinas que usam este conector ficam paradas/)).toBeTruthy();
     expect(chamadasGet('/v1/conectores/c1/ferramentas')).toBe(0); // a lista só carrega ao abrir
+    expect(document.body.textContent).not.toMatch(/MCP/);
   });
 
   it('conector fora do ar continua na lista, com "Fora do ar agora"', async () => {
@@ -63,55 +73,66 @@ describe('Conectores → ferramentas de cada conector', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ferramentas' }));
     const lista = await screen.findByRole('region', { name: 'Ferramentas de Docs' });
     expect(within(lista).getByText(/Esta é a última lista que a Sora conferiu/)).toBeTruthy();
-    expect(within(lista).queryByText(/ficam paradas/)).toBeTruthy(); // a lista ainda tem ferramentas sem revisão
+    // o aviso vem da lista (2 sem revisão), mesmo com o conector dizendo 0
+    expect(await within(lista).findByText(/2 ferramentas ainda sem revisão/)).toBeTruthy();
   });
 
   it('abre a lista com as três escolhas e o estado "Ainda não revisada"', async () => {
     const lista = await abrirFerramentas();
     expect(screen.getByRole('button', { name: 'Ocultar ferramentas' }).getAttribute('aria-expanded')).toBe('true');
-    await within(lista).findByText('listar_pastas');
-    const select = within(lista).getByLabelText('Como os bots usam listar_pastas') as HTMLSelectElement;
+    const select = campo(lista, 'listar_pastas');
     expect(select.value).toBe('revisor');
     expect(Array.from(select.options).map(o => [o.textContent, o.disabled])).toEqual([
       ['Ainda não revisada', true], ['Leitura', false], ['Precisa de você', false], ['Liberada em rotina', false],
     ]);
-    const lida = within(lista).getByLabelText('Como os bots usam ler_documento') as HTMLSelectElement;
+    const lida = campo(lista, 'ler_documento');
     expect(lida.value).toBe('leitura');
     expect(Array.from(lida.options).map(o => o.textContent)).toEqual(['Leitura', 'Precisa de você', 'Liberada em rotina']);
     expect(within(lista).getByText(/2 ferramentas ainda sem revisão\. As rotinas que usam este conector ficam paradas/)).toBeTruthy();
     expect(within(lista).getByText(/Pelo nome, parece só consultar/)).toBeTruthy();
     expect(within(lista).getByText(/Pelo nome, pode mudar coisas/)).toBeTruthy();
-    // nada de termo técnico visível
     expect(lista.textContent).not.toMatch(/MCP|polític|revisor|hash|assinatura|ass-/i);
   });
 
-  it('trocar a escolha manda PUT com a assinatura e recarrega a lista e os conectores', async () => {
+  it('trocar o campo não grava nada; só "Salvar" manda o PUT (a seta do teclado não libera sozinha)', async () => {
     const lista = await abrirFerramentas();
-    await within(lista).findByText('listar_pastas');
-    const antesConectores = chamadasGet('/v1/conectores');
-    fireEvent.change(within(lista).getByLabelText('Como os bots usam listar_pastas'), { target: { value: 'leitura' } });
-    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/v1/conectores/c1/ferramentas/listar_pastas', { politica: 'leitura', assinatura: 'ass-listar_pastas' }));
-    await waitFor(() => expect(chamadasGet('/v1/conectores/c1/ferramentas')).toBe(2));
-    await waitFor(() => expect(chamadasGet('/v1/conectores')).toBe(antesConectores + 1));
+    fireEvent.change(campo(lista, 'apagar_arquivo'), { target: { value: 'leitura' } });
+    fireEvent.change(campo(lista, 'apagar_arquivo'), { target: { value: 'precisa_de_voce' } });
+    expect(api.put).not.toHaveBeenCalled();
+    expect(within(lista).getByText(/Ao salvar: Pede sua permissão a cada uso/)).toBeTruthy();
+    fireEvent.click(within(lista).getByRole('button', { name: 'Desfazer apagar_arquivo' }));
+    expect(campo(lista, 'apagar_arquivo').value).toBe('revisor');
+    expect(within(lista).queryByRole('button', { name: 'Salvar apagar_arquivo' })).toBeNull();
+    expect(api.put).not.toHaveBeenCalled();
   });
 
-  it('"Liberada em rotina" numa ferramenta que escreve pede confirmação; Cancelar não muda nada', async () => {
+  it('"Salvar" manda PUT com a assinatura e recarrega a lista e os conectores', async () => {
     const lista = await abrirFerramentas();
-    await within(lista).findByText('apagar_arquivo');
-    fireEvent.change(within(lista).getByLabelText('Como os bots usam apagar_arquivo'), { target: { value: 'liberada_em_rotina' } });
+    const antesConectores = chamadasGet('/v1/conectores');
+    ferramentas = ferramentas.map(f => f.ferramenta === 'listar_pastas' ? { ...f, politica: 'leitura', confirmada_pelo_usuario: true } : f);
+    escolherESalvar(lista, 'listar_pastas', 'leitura');
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/v1/conectores/c1/ferramentas/listar_pastas', { politica: 'leitura', assinatura: 'ass-listar_pastas' }));
+    await waitFor(() => expect(chamadasGet('/v1/conectores')).toBe(antesConectores + 1));
+    expect((await within(lista).findByRole('status')).textContent).toContain('“listar_pastas” agora está em “Leitura”');
+    expect(chamadasGet('/v1/conectores/c1/ferramentas')).toBe(2);
+    expect(within(lista).queryByRole('button', { name: 'Salvar listar_pastas' })).toBeNull();
+    expect(await within(lista).findByText(/^1 ferramenta ainda sem revisão/)).toBeTruthy(); // a contagem vem da lista nova
+  });
+
+  it('"Liberada em rotina" numa ferramenta que escreve pede confirmação; Cancelar não grava', async () => {
+    const lista = await abrirFerramentas();
+    escolherESalvar(lista, 'apagar_arquivo', 'liberada_em_rotina');
     const dialogo = await screen.findByRole('dialog', { name: 'Liberar nas rotinas?' });
     expect(within(dialogo).getByText(/“apagar_arquivo” pode mudar coisas em Docs/)).toBeTruthy();
     expect(api.put).not.toHaveBeenCalled();
     fireEvent.click(within(dialogo).getByRole('button', { name: 'Cancelar' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(api.put).not.toHaveBeenCalled();
-    expect((within(lista).getByLabelText('Como os bots usam apagar_arquivo') as HTMLSelectElement).value).toBe('revisor');
   });
 
-  it('confirmando, manda confirmar_escrita', async () => {
+  it('confirmando, manda confirmar_escrita e fecha', async () => {
     const lista = await abrirFerramentas();
-    await within(lista).findByText('apagar_arquivo');
-    fireEvent.change(within(lista).getByLabelText('Como os bots usam apagar_arquivo'), { target: { value: 'liberada_em_rotina' } });
+    escolherESalvar(lista, 'apagar_arquivo', 'liberada_em_rotina');
     const dialogo = await screen.findByRole('dialog', { name: 'Liberar nas rotinas?' });
     fireEvent.click(within(dialogo).getByRole('button', { name: 'Liberar mesmo assim' }));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/v1/conectores/c1/ferramentas/apagar_arquivo',
@@ -119,43 +140,54 @@ describe('Conectores → ferramentas de cada conector', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
-  it('ferramenta que parece só ler vai direto; se o servidor pedir confirmação (422), abre o aviso', async () => {
+  it('mesmo a que "parece só consultar" pede confirmação: quem diz isso é o próprio conector', async () => {
     const lista = await abrirFerramentas();
-    await within(lista).findByText('listar_pastas');
-    api.put.mockRejectedValueOnce(new ErroApi(422, 'Confirme a escrita.'));
-    fireEvent.change(within(lista).getByLabelText('Como os bots usam listar_pastas'), { target: { value: 'liberada_em_rotina' } });
-    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/v1/conectores/c1/ferramentas/listar_pastas', { politica: 'liberada_em_rotina', assinatura: 'ass-listar_pastas' }));
+    escolherESalvar(lista, 'listar_pastas', 'liberada_em_rotina');
     const dialogo = await screen.findByRole('dialog', { name: 'Liberar nas rotinas?' });
+    expect(within(dialogo).getByText(/“listar_pastas” diz que só consulta, mas quem informa isso é o próprio Docs/)).toBeTruthy();
+    expect(api.put).not.toHaveBeenCalled();
     fireEvent.click(within(dialogo).getByRole('button', { name: 'Liberar mesmo assim' }));
-    await waitFor(() => expect(api.put).toHaveBeenLastCalledWith('/v1/conectores/c1/ferramentas/listar_pastas',
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/v1/conectores/c1/ferramentas/listar_pastas',
       { politica: 'liberada_em_rotina', assinatura: 'ass-listar_pastas', confirmar_escrita: true }));
   });
 
-  it('409 (a ferramenta mudou) avisa e recarrega a lista', async () => {
+  it('erro ao confirmar mantém a confirmação aberta, com a mensagem do servidor', async () => {
     const lista = await abrirFerramentas();
-    await within(lista).findByText('listar_pastas');
+    api.put.mockRejectedValueOnce(new ErroApi(500, 'Falha ao guardar.'));
+    escolherESalvar(lista, 'apagar_arquivo', 'liberada_em_rotina');
+    const dialogo = await screen.findByRole('dialog', { name: 'Liberar nas rotinas?' });
+    fireEvent.click(within(dialogo).getByRole('button', { name: 'Liberar mesmo assim' }));
+    expect((await within(dialogo).findByRole('alert')).textContent).toContain('Falha ao guardar.');
+    expect(screen.getByRole('dialog', { name: 'Liberar nas rotinas?' })).toBeTruthy();
+    expect(within(lista).queryByRole('alert')).toBeNull(); // o erro não aparece duas vezes
+  });
+
+  it('409 (a ferramenta mudou) avisa, recarrega e usa a assinatura nova na próxima vez', async () => {
+    const lista = await abrirFerramentas();
     api.put.mockRejectedValueOnce(new ErroApi(409, 'Assinatura velha.'));
-    fireEvent.change(within(lista).getByLabelText('Como os bots usam listar_pastas'), { target: { value: 'leitura' } });
+    ferramentas = ferramentas.map(f => f.ferramenta === 'listar_pastas' ? { ...f, assinatura: 'ass-nova' } : f);
+    escolherESalvar(lista, 'listar_pastas', 'leitura');
     expect((await within(lista).findByRole('status')).textContent).toMatch(/“listar_pastas” mudou desde a última vez.*confira e escolha de novo/);
     expect(chamadasGet('/v1/conectores/c1/ferramentas')).toBe(2);
     expect(within(lista).queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(campo(lista, 'listar_pastas').value).toBe('revisor')); // a escolha some: escolher de novo
+    escolherESalvar(lista, 'listar_pastas', 'leitura');
+    await waitFor(() => expect(api.put).toHaveBeenLastCalledWith('/v1/conectores/c1/ferramentas/listar_pastas', { politica: 'leitura', assinatura: 'ass-nova' }));
   });
 
   it('404 avisa que a ferramenta saiu e recarrega; outro erro mostra a mensagem do servidor', async () => {
     const lista = await abrirFerramentas();
-    await within(lista).findByText('listar_pastas');
     api.put.mockRejectedValueOnce(new ErroApi(404, 'Não encontrada.'));
-    fireEvent.change(within(lista).getByLabelText('Como os bots usam listar_pastas'), { target: { value: 'leitura' } });
+    escolherESalvar(lista, 'listar_pastas', 'leitura');
     expect((await within(lista).findByRole('status')).textContent).toMatch(/não existe mais neste conector/);
-    await waitFor(() => expect((within(lista).getByLabelText('Como os bots usam listar_pastas') as HTMLSelectElement).disabled).toBe(false));
     api.put.mockRejectedValueOnce(new ErroApi(500, 'Falha ao guardar.'));
-    fireEvent.change(within(lista).getByLabelText('Como os bots usam listar_pastas'), { target: { value: 'precisa_de_voce' } });
+    await waitFor(() => expect(campo(lista, 'listar_pastas').disabled).toBe(false));
+    escolherESalvar(lista, 'listar_pastas', 'precisa_de_voce');
     expect((await within(lista).findByRole('alert')).textContent).toContain('Falha ao guardar.');
   });
 
   it('"Atualizar lista" busca no conector e recarrega', async () => {
     const lista = await abrirFerramentas();
-    await within(lista).findByText('listar_pastas');
     ferramentas = [...ferramentas, ferramenta('mover_arquivo')];
     fireEvent.click(within(lista).getByRole('button', { name: 'Atualizar lista' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/v1/conectores/c1/ferramentas/atualizar'));
@@ -166,23 +198,63 @@ describe('Conectores → ferramentas de cada conector', () => {
   it('"Atualizar lista" com o conector fora do ar mostra o erro e mantém a última lista', async () => {
     conectores = [conector({ estado: 'indisponivel' })];
     const lista = await abrirFerramentas();
-    await within(lista).findByText('listar_pastas');
     api.post.mockRejectedValueOnce(new ErroApi(502, 'O conector não respondeu.'));
     fireEvent.click(within(lista).getByRole('button', { name: 'Atualizar lista' }));
     expect((await within(lista).findByRole('alert')).textContent).toContain('O conector não respondeu.');
     expect(within(lista).getByText('listar_pastas')).toBeTruthy();
   });
 
+  it('se a releitura falhar depois de atualizar, não diz "Lista atualizada."', async () => {
+    const lista = await abrirFerramentas();
+    api.get.mockImplementation(async (caminho: string) => {
+      if (caminho === '/v1/conectores/c1/ferramentas') throw new ErroApi(503, 'Servidor ocupado.');
+      return caminho === '/v1/conectores' ? conectores : [];
+    });
+    fireEvent.click(within(lista).getByRole('button', { name: 'Atualizar lista' }));
+    expect((await within(lista).findByRole('alert')).textContent).toContain('Servidor ocupado.');
+    expect(within(lista).queryByText('Lista atualizada.')).toBeNull();
+  });
+
+  it('lista que não carregou não finge estar vazia e mantém o aviso das rotinas paradas', async () => {
+    api.get.mockImplementation(async (caminho: string) => {
+      if (caminho === '/v1/conectores/c1/ferramentas') throw new ErroApi(500, 'Falha no servidor.');
+      return caminho === '/v1/conectores' ? conectores : [];
+    });
+    render(<SecaoConectores />);
+    await screen.findByText('Docs');
+    fireEvent.click(screen.getByRole('button', { name: 'Ferramentas' }));
+    const lista = await screen.findByRole('region', { name: 'Ferramentas de Docs' });
+    expect((await within(lista).findByRole('alert')).textContent).toContain('Falha no servidor.');
+    expect(within(lista).queryByText(/Nenhuma ferramenta conhecida/)).toBeNull();
+    expect(within(lista).getByText(/2 ferramentas ainda sem revisão/)).toBeTruthy();
+  });
+
   it('lista vazia explica como buscar', async () => {
     ferramentas = [];
-    const lista = await abrirFerramentas();
+    render(<SecaoConectores />);
+    await screen.findByText('Docs');
+    fireEvent.click(screen.getByRole('button', { name: 'Ferramentas' }));
+    const lista = await screen.findByRole('region', { name: 'Ferramentas de Docs' });
     expect(await within(lista).findByText(/Nenhuma ferramenta conhecida ainda/)).toBeTruthy();
   });
 
-  it('o link ?secao=conectores&conector=ID já abre a lista daquele conector', async () => {
+  it('"Testar" também relê a lista aberta', async () => {
+    const lista = await abrirFerramentas();
+    api.post.mockResolvedValue({ ok: true, ferramentas: ['a'], erro: null });
+    ferramentas = [...ferramentas, ferramenta('mover_arquivo')];
+    fireEvent.click(screen.getByRole('button', { name: 'Testar' }));
+    expect(await within(lista).findByText('mover_arquivo')).toBeTruthy();
+  });
+
+  it('o link ?secao=conectores&conector=ID abre a lista uma vez e sai da URL', async () => {
     window.history.replaceState(null, '', '/configuracoes?secao=conectores&conector=c1');
-    render(<SecaoConectores />);
+    const { unmount } = render(<SecaoConectores />);
     const lista = await screen.findByRole('region', { name: 'Ferramentas de Docs' });
     expect(await within(lista).findByText('apagar_arquivo')).toBeTruthy();
+    expect(window.location.search).toBe('?secao=conectores');
+    unmount();
+    render(<SecaoConectores />); // voltar à aba não reabre sozinho
+    await screen.findByText('Docs');
+    expect(screen.queryByRole('region', { name: 'Ferramentas de Docs' })).toBeNull();
   });
 });

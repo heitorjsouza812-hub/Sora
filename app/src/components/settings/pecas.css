@@ -63,3 +63,5 @@
 .pc-ferramentas > .pc-acoes { justify-self: start; }
 .pc-ferramentas .pc-lista > li { min-height: 0; padding: 10px 0; align-items: center; }
 .pc-ferramentas .pc-lista > li:last-child { border-bottom: 0; }
+.pc-ferramentas .pc-lista strong { overflow-wrap: anywhere; }
+.pc-ferramentas .pc-lista small + small { margin-top: 2px; color: var(--text-2); }

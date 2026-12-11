@@ -34,12 +34,15 @@ export const atualizarFerramentasDoConector = (conectorId: string) => api.post<u
 export const classificarFerramenta = (conectorId: string, ferramenta: string, mudanca: MudancaFerramenta) =>
   api.put<unknown>(`${base(conectorId)}/${encodeURIComponent(ferramenta)}`, mudanca);
 
-/** Uma ferramenta "escreve" quando nada indica que ela só lê. Na dúvida, pede a confirmação. */
+/** Pela sugestão, a ferramenta pode mudar coisas (na dúvida, pode). Serve só para o texto da confirmação. */
 export const ferramentaEscreve = (f: Pick<FerramentaConector, 'sugestao'>) => f.sugestao !== 'leitura';
 
-/** Liberar uma ferramenta que escreve para rodar sozinha exige a confirmação explícita do usuário. */
-export const precisaConfirmarEscrita = (f: Pick<FerramentaConector, 'sugestao'>, politica: EscolhaFerramenta) =>
-  politica === 'liberada_em_rotina' && ferramentaEscreve(f);
+/**
+ * "Liberada em rotina" sempre pede a confirmação explícita e manda `confirmar_escrita`.
+ * A sugestão vem do nome e das anotações, que o próprio conector controla, então ela
+ * não basta para dispensar a confirmação.
+ */
+export const precisaConfirmar = (politica: EscolhaFerramenta) => politica === 'liberada_em_rotina';
 
 export type FalhaClassificacao = 'mudou' | 'sumiu' | 'pede_confirmacao' | 'outra';
 /** Traduz a resposta de erro do PUT para o que a tela faz em seguida. */
