@@ -57,6 +57,19 @@ class StatusAprovacao(StrEnum):
     EXPIRADA = "expirada"
 
 
+class EfeitoFerramenta(StrEnum):
+    NENHUM = "nenhum"
+    CONFIRMADO = "confirmado"
+    INCERTO = "incerto"
+
+
+class PoliticaFerramentaMcp(StrEnum):
+    REVISOR = "revisor"
+    LEITURA = "leitura"
+    PRECISA_DE_VOCE = "precisa_de_voce"
+    LIBERADA_EM_ROTINA = "liberada_em_rotina"
+
+
 class TipoPasso(StrEnum):
     PROMPT = "prompt"
     PENSAMENTO = "pensamento"
