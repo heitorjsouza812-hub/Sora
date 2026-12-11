@@ -393,10 +393,15 @@ async def conferir_acao(
     acao = acao_do_cartao(nome, proposta, contexto, chamada_id)
     resumo = rotulo_do_passo(nome, argumentos)
     if externa and obrigatorio is None:
+        from app.revisor.contaminacao import modo_efetivo
         from app.revisor.decisoes import bloqueio_absoluto
 
-        if bloqueio_absoluto(proposta.model_dump(mode="json")) is None:
-            # sem consequência no conector: faz direto (fica no ``registro_acoes``)
+        # Sem consequência no conector: Automático, Acesso total e rotina fazem direto (fica no
+        # ``registro_acoes``); Perguntar abre o cartão com "Sempre permitir", como antes.
+        faz_direto = contexto.sem_supervisao or (
+            modo_efetivo(await modo_de_permissao(contexto), contexto) != "perguntar"
+        )
+        if faz_direto and bloqueio_absoluto(proposta.model_dump(mode="json")) is None:
             await _registrar(contexto, proposta, resumo, None)
             return None
     existente = await _cartao_existente(contexto, acao)
@@ -454,27 +459,30 @@ async def conferir_acao(
                 if liberada:
                     await _registrar(contexto, proposta, resumo, None)
                     return None
-            # Com consequência o juiz ainda roda: diz quem recebe e o risco para o cartão, e o
-            # PERMITIR dele não libera nada.
-            veredito = await avaliar_acao(
-                lambda s, p: chamar_modelo_revisor(contexto, s, p),
-                proposta,
-                await _pedidos_do_usuario(contexto),
-            )
-            if veredito.decisao is DecisaoRevisor.PERMITIR and obrigatorio is None:
-                await _registrar(contexto, proposta, resumo, None)
-                return None
-            avaliacao = {"modelo_revisor": True, **veredito.model_dump(mode="json")}
-            if veredito.decisao is DecisaoRevisor.PERMITIR:
-                # só chega aqui com cartão obrigatório: o motivo do juiz é o aval, não o risco
-                from app.revisor.decisoes import DANO_DO_CARTAO_OBRIGATORIO
+            # Perguntar, escrita sem consequência no conector: o cartão abre (a regra "sempre
+            # permitir" acima é o que dispensa); o juiz não é consultado nem libera.
+            if not (externa and obrigatorio is None):
+                # Com consequência o juiz ainda roda: diz quem recebe e o risco para o cartão, e o
+                # PERMITIR dele não libera nada.
+                veredito = await avaliar_acao(
+                    lambda s, p: chamar_modelo_revisor(contexto, s, p),
+                    proposta,
+                    await _pedidos_do_usuario(contexto),
+                )
+                if veredito.decisao is DecisaoRevisor.PERMITIR and obrigatorio is None:
+                    await _registrar(contexto, proposta, resumo, None)
+                    return None
+                avaliacao = {"modelo_revisor": True, **veredito.model_dump(mode="json")}
+                if veredito.decisao is DecisaoRevisor.PERMITIR:
+                    # só chega aqui com cartão obrigatório: o motivo do juiz é o aval, não o risco
+                    from app.revisor.decisoes import DANO_DO_CARTAO_OBRIGATORIO
 
-                dano = DANO_DO_CARTAO_OBRIGATORIO[str(obrigatorio)]
-                avaliacao["motivo_do_juiz"] = avaliacao.get("motivo")
-                avaliacao["motivo"] = dano
-            else:
-                dano = veredito.motivo or dano
-            quem_recebe = veredito.quem_recebe
+                    dano = DANO_DO_CARTAO_OBRIGATORIO[str(obrigatorio)]
+                    avaliacao["motivo_do_juiz"] = avaliacao.get("motivo")
+                    avaliacao["motivo"] = dano
+                else:
+                    dano = veredito.motivo or dano
+                quem_recebe = veredito.quem_recebe
         if obrigatorio is not None:
             avaliacao["cartao_obrigatorio"] = obrigatorio
         aprovacao_id = await _abrir_cartao(contexto, acao, avaliacao, resumo, dano, quem_recebe)

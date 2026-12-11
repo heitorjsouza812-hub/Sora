@@ -1,8 +1,9 @@
 """Ação com consequência abre o cartão "Precisa de você"; o resto a Sora faz direto (Fase 1, PR 1).
 
-Decisão do Heitor de 2026-12-11 (substitui a de 2026-11-28): a Sora faz direto, sem cartão e em
-todos os modos, o que não tem consequência (ler, pesquisar, navegar, criar e editar no espaço do
-próprio usuário, inclusive por conector/MCP). O cartão abre **só** antes de (a) envio para outra
+Decisão do Heitor de 2026-12-11, refinada no ``STATUS.md`` (820bbbe; substitui a de 2026-11-28):
+leitura e ação interna nunca pedem cartão; criar e editar no espaço do próprio usuário por
+conector/MCP sai direto no Automático e no Acesso total e abre cartão com "Sempre permitir" no
+Perguntar. O cartão abre **sempre**, em todos os modos, antes de (a) envio para outra
 pessoa, (b) pagamento ou compra e (c) apagar ou destruir, em todos os modos e sem "Sempre
 permitir": nem o juiz do revisor (que só endurece), nem o "Acesso total", nem uma regra antiga,
 nem o ``readOnlyHint`` do MCP liberam. Ferramentas internas da Sora seguem a política delas.
@@ -376,10 +377,10 @@ async def test_efeito_interno_continua_com_o_juiz(execucao) -> None:
 
 
 @pytest.mark.parametrize("caso", sorted(ESCRITAS_SEM_CONSEQUENCIA))
-@pytest.mark.parametrize("modo", MODOS)
+@pytest.mark.parametrize("modo", ["automatico", "total"])
 async def test_escrita_sem_consequencia_faz_direto(execucao, caso, modo) -> None:
-    """Criar e editar no espaço do usuário: sem cartão, sem juiz e sem regra, em todos os modos;
-    fica no ``registro_acoes``."""
+    """Automático e Acesso total: criar e editar no espaço do usuário sai direto, sem cartão,
+    sem juiz e sem regra; fica no ``registro_acoes``."""
     modulo, registro = execucao
     registro["regra_libera"] = False
     registro["decisao_do_juiz"] = DecisaoRevisor.BLOQUEAR  # nem chega ao juiz
@@ -392,6 +393,34 @@ async def test_escrita_sem_consequencia_faz_direto(execucao, caso, modo) -> None
     # a meta-ferramenta do catálogo é conferida no gancho do catálogo, com o nome de verdade
     meta = acao["ferramenta"] == "conectores_executar_ferramenta"
     assert len(registro["registros"]) == (0 if meta else 1)
+
+
+@pytest.mark.parametrize("caso", ["criar issue", "criar página por MCP", "subir arquivo"])
+async def test_perguntar_abre_cartao_na_escrita_sem_consequencia(execucao, caso) -> None:
+    """Perguntar: a escrita sem consequência abre o cartão como antes, sem consultar o juiz (o
+    PERMITIR dele não dispensa), e o cartão oferece "Sempre permitir"."""
+    modulo, registro = execucao
+    registro["regra_libera"] = False
+    acao = ESCRITAS_SEM_CONSEQUENCIA[caso]
+    with pytest.raises(_Cartao):
+        await modulo.conferir_acao(
+            acao["ferramenta"], acao["argumentos"], _contexto("perguntar"), chamada_id="c1"
+        )
+    assert registro["juiz"] == [] and registro["registros"] == []
+    assert registro["regra"] == [acao["ferramenta"]]
+    [cartao] = registro["cartoes"]
+    assert "cartao_obrigatorio" not in cartao["avaliacao"]
+    assert decisoes.aceita_sempre(cartao["acao"], uuid4())
+
+
+async def test_perguntar_com_sempre_permitir_faz_direto(execucao) -> None:
+    modulo, registro = execucao
+    registro["regra_libera"] = True
+    resultado = await modulo.conferir_acao(
+        "mcp__notion__create_page", {"titulo": "x"}, _contexto("perguntar"), chamada_id="c1"
+    )
+    assert resultado is None and registro["cartoes"] == [] and registro["juiz"] == []
+    assert [r[0] for r in registro["registros"]] == ["mcp__notion__create_page"]
 
 
 async def test_rotina_sem_supervisao_faz_direto_o_que_nao_tem_consequencia(execucao) -> None:

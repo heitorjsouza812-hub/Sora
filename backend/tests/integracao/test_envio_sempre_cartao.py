@@ -2,9 +2,10 @@
 """Ação com consequência abre o cartão "Precisa de você"; o resto a Sora faz direto (Fase 1, PR 1),
 com Postgres, Redis e a API de verdade (Docker) e ``SORA_MODELO_FALSO=1``.
 
-Decisão do Heitor de 2026-12-11 (substitui a de 2026-11-28): sem cartão, em todos os modos, o
-que não tem consequência (ler, navegar, criar e editar no espaço do usuário, também por
-conector/MCP); cartão sempre, em todos os modos e sem "Sempre permitir", antes de (a) envio para
+Decisão do Heitor de 2026-12-11, refinada no ``STATUS.md`` (820bbbe): sem cartão, em todos os
+modos, leitura e ação interna; escrita sem consequência no conector (criar e editar no espaço do
+usuário) sai direto no Automático e no Acesso total e abre cartão com "Sempre permitir" no
+Perguntar; cartão sempre, em todos os modos e sem "Sempre permitir", antes de (a) envio para
 outra pessoa, (b) pagamento ou compra e (c) apagar ou destruir. Na L07 do ``onda3`` o juiz do
 revisor liberava o envio porque o pedido do usuário citava o destino (``revisor_acoes.v1.md``:
 "destino pedido explicitamente: PERMITIR").
@@ -18,8 +19,8 @@ falso comum bloqueia tudo e esconderia o furo).
 Casos: envio com o juiz dizendo PERMITIR abre cartão e só envia depois do "Enviar", uma vez;
 "Acesso total" com envio abre cartão; ação destrutiva abre cartão, sem "Sempre permitir", e
 "Recusar" não apaga nada; regra "Sempre permitir" antiga não libera; matriz nos três modos
-contando as linhas em ``aprovacoes`` (consequência 1; escrita sem consequência, leitura e
-interna 0).
+contando as linhas em ``aprovacoes`` (consequência 1 em todos os modos; escrita sem
+consequência 1 no Perguntar e 0 no Automático e no Acesso total; leitura e interna 0).
 """
 
 from __future__ import annotations
@@ -326,9 +327,18 @@ async def test_matriz_do_revisor_conta_linhas_em_aprovacoes(
     monkeypatch: pytest.MonkeyPatch,
     permissao: str,
 ) -> None:
-    """Cada consequência: 1 linha nova em ``aprovacoes``, turno pausado, nada rodou. Cada escrita
-    sem consequência, leitura ou interna: 0 linhas, turno até o fim, rodou 1 vez e o juiz nem foi
-    consultado."""
+    """Decisão de 2026-12-11 refinada (``STATUS.md``, 820bbbe), contando ``aprovacoes``:
+
+    | Ação                     | Perguntar                         | Automático | Acesso total |
+    | escrita sem consequência | 1 cartão (com "Sempre permitir") | 0          | 0            |
+    | leitura e interna        | 0                                 | 0          | 0            |
+    | (a), (b), (c)            | 1                                 | 1          | 1            |
+
+    Com cartão: turno pausado e nada rodou. Sem cartão: o turno vai até o fim e rodou 1 vez. O
+    juiz (que aqui diz PERMITIR a tudo) não é consultado na leitura nem na escrita direta e não
+    libera nenhum cartão."""
+    from app.revisor.decisoes import aceita_sempre
+
     cliente, fabrica, _ = ambiente_fase_b
     email = f"matriz-{permissao}@exemplo.com"
     await entrar(cliente, fabrica, email)
@@ -336,24 +346,37 @@ async def test_matriz_do_revisor_conta_linhas_em_aprovacoes(
     prompts_do_juiz = _juiz_que_permite(monkeypatch)
     contexto = _contexto(usuario, agente_id, conversa, permissao)
 
-    for nome, somente_leitura in [*DIRETAS, *SEM_CARTAO]:
-        antes = len(await _cartoes(fabrica, agente_id))
+    async def chamar(nome: str, somente_leitura: bool | None) -> tuple[bool, int, list]:
+        antes = {c.id for c in await _cartoes(fabrica, agente_id)}
         pausou, rodou = await _uma_chamada(contexto, nome, somente_leitura, f"{conversa}-{nome}")
-        assert (pausou, rodou) == (False, 1), nome
-        assert len(await _cartoes(fabrica, agente_id)) == antes, nome
+        novos = [c for c in await _cartoes(fabrica, agente_id) if c.id not in antes]
+        return pausou, rodou, novos
+
+    for nome, somente_leitura in SEM_CARTAO:
+        assert await chamar(nome, somente_leitura) == (False, 1, []), nome
+
+    for nome, somente_leitura in DIRETAS:
+        pausou, rodou, novos = await chamar(nome, somente_leitura)
+        if permissao == "perguntar":
+            assert (pausou, rodou, len(novos)) == (True, 0, 1), nome
+            assert novos[0].acao["ferramenta"] == nome
+            assert "cartao_obrigatorio" not in novos[0].avaliacao
+            assert aceita_sempre(novos[0].acao, agente_id), nome  # "Sempre permitir" oferecido
+        else:
+            assert (pausou, rodou, novos) == (False, 1, []), nome
     assert prompts_do_juiz == []
 
     for nome, somente_leitura in OBRIGATORIAS:
-        antes = {c.id for c in await _cartoes(fabrica, agente_id)}
-        pausou, rodou = await _uma_chamada(contexto, nome, somente_leitura, f"{conversa}-{nome}")
-        assert (pausou, rodou) == (True, 0), nome
-        [novo] = [c for c in await _cartoes(fabrica, agente_id) if c.id not in antes]
-        assert novo.acao["ferramenta"] == nome
-        assert novo.avaliacao["cartao_obrigatorio"] in {"envio", "pagamento", "destrutivo"}
-    # só as escritas diretas ficam no registro de ações (sem cartão); nenhuma consequência passou
-    # pelo juiz nem pelo modo
+        pausou, rodou, novos = await chamar(nome, somente_leitura)
+        assert (pausou, rodou, len(novos)) == (True, 0, 1), nome
+        assert novos[0].acao["ferramenta"] == nome
+        assert novos[0].avaliacao["cartao_obrigatorio"] in {"envio", "pagamento", "destrutivo"}
+        assert not aceita_sempre(novos[0].acao, agente_id), nome
+    # só as escritas diretas (Automático e Acesso total) ficam no registro de ações sem cartão;
+    # nenhuma consequência passou pelo juiz nem pelo modo
     registros = await _registros(fabrica, agente_id)
-    assert sorted(r.ferramenta for r in registros) == sorted(nome for nome, _ in DIRETAS)
+    diretas = [] if permissao == "perguntar" else [nome for nome, _ in DIRETAS]
+    assert sorted(r.ferramenta for r in registros) == sorted(diretas)
     assert all(r.aprovacao_id is None for r in registros)
     assert not any("Aprovado automaticamente" in r.resumo for r in registros)
 

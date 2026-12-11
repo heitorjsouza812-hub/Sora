@@ -73,11 +73,12 @@ def e_envio(acao: dict[str, Any]) -> bool:
 
 # ---------- cartão obrigatório: ação com consequência ----------
 #
-# Decisão do Heitor de 2026-12-11 (substitui a de 2026-11-28 e a falha fechada da revisão do
-# PR #19): a Sora **faz direto**, sem cartão e em todos os modos, o que não tem consequência:
-# pesquisar, ler, navegar, e criar ou editar coisas no espaço do próprio usuário, inclusive por
-# conector/MCP com escrita não classificada. O cartão "Precisa de você" abre **só** antes de
-# ação com consequência, em todos os modos e sem "Sempre permitir":
+# Decisão do Heitor de 2026-12-11, refinada no ``STATUS.md`` (820bbbe; substitui a de 2026-11-28
+# e a falha fechada da revisão do PR #19): leitura e ação interna nunca pedem cartão; criar ou
+# editar no espaço do próprio usuário por conector/MCP (escrita sem consequência, mesmo não
+# classificada) sai direto no Automático, no Acesso total e na rotina, e abre o cartão com
+# "Sempre permitir" no Perguntar (``execucao.conferir_acao``). O cartão abre **sempre**, em todos
+# os modos e sem "Sempre permitir", antes de ação com consequência:
 #
 # (a) ``envio``: mandar para outra pessoa (e-mail, mensagem, post, publicação, comentário ou
 #     resposta para terceiros, convite, compartilhamento);
