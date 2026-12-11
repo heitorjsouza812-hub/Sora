@@ -24,7 +24,7 @@ def upgrade() -> None:
         "aprovacoes",
         ["usuario_id", "acao_hash"],
         unique=True,
-        postgresql_where=sa.text("status = 'pendente' AND acao_hash IS NOT NULL"),
+        postgresql_where=sa.text("status = 'pendente'"),
     )
 
     op.create_table(
@@ -35,6 +35,10 @@ def upgrade() -> None:
             sa.Uuid(),
             sa.ForeignKey("usuarios.id", ondelete="CASCADE"),
             nullable=False,
+        ),
+        sa.Column("conversa_id", sa.Uuid(), sa.ForeignKey("conversas.id", ondelete="CASCADE")),
+        sa.Column(
+            "agente_id", sa.Uuid(), sa.ForeignKey("agentes.id", ondelete="CASCADE"), nullable=False
         ),
         sa.Column("turno_id", sa.Uuid(), nullable=False),
         sa.Column("chamada_id", sa.Text(), nullable=False),
@@ -64,6 +68,7 @@ def upgrade() -> None:
         postgresql_where=sa.text("aprovacao_id IS NOT NULL"),
     )
     op.create_index("ix_invocacoes_acao_hash", "invocacoes_ferramenta", ["usuario_id", "acao_hash"])
+    op.create_index("ix_invocacoes_conversa_id", "invocacoes_ferramenta", ["conversa_id"])
     op.create_index(
         "ix_invocacoes_incertas",
         "invocacoes_ferramenta",

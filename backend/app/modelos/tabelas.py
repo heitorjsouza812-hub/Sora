@@ -424,7 +424,7 @@ class Aprovacao(Base):
             "usuario_id",
             "acao_hash",
             unique=True,
-            postgresql_where=text("status = 'pendente' AND acao_hash IS NOT NULL"),
+            postgresql_where=text("status = 'pendente'"),
         ),
     )
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -456,6 +456,7 @@ class InvocacaoFerramenta(Base):
             postgresql_where=text("aprovacao_id IS NOT NULL"),
         ),
         Index("ix_invocacoes_acao_hash", "usuario_id", "acao_hash"),
+        Index("ix_invocacoes_conversa_id", "conversa_id"),
         Index(
             "ix_invocacoes_incertas",
             "usuario_id",
@@ -465,6 +466,8 @@ class InvocacaoFerramenta(Base):
     )
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     usuario_id: Mapped[UUID] = mapped_column(ForeignKey("usuarios.id", ondelete="CASCADE"))
+    conversa_id: Mapped[UUID | None] = mapped_column(ForeignKey("conversas.id", ondelete="CASCADE"))
+    agente_id: Mapped[UUID] = mapped_column(ForeignKey("agentes.id", ondelete="CASCADE"))
     turno_id: Mapped[UUID]
     chamada_id: Mapped[str] = mapped_column(Text)
     ferramenta: Mapped[str] = mapped_column(Text)

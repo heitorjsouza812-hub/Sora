@@ -1,4 +1,4 @@
-"""A 0028 é reversível e o PostgreSQL só impede duplicatas pendentes."""
+"""Verifica a reversibilidade, as restrições e a exclusão de invocações da 0028."""
 
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -10,6 +10,8 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 from testcontainers.postgres import PostgresContainer
+
+from app.modelos.tabelas import Conector, Conversa, InvocacaoFerramenta, PoliticaFerramentaMCP
 
 pytestmark = pytest.mark.integracao
 RAIZ = Path(__file__).resolve().parents[2]
@@ -33,6 +35,62 @@ def _conferir_0028(con: Connection, cartao_legado: UUID) -> None:
     assert con.execute(
         text("SELECT acao_hash FROM aprovacoes WHERE id = :id"), {"id": cartao_legado}
     ).one() == (None,)
+
+
+def _conferir_invocacoes(con: Connection, usuario: UUID, agente: UUID, aprovacao: UUID) -> None:
+    conversas = Conversa.__table__
+    invocacoes = InvocacaoFerramenta.__table__
+    conversa = con.scalar(
+        conversas.insert().values(usuario_id=usuario, agente_id=agente).returning(conversas.c.id)
+    )
+    chamada = invocacoes.insert().values(
+        usuario_id=usuario,
+        agente_id=agente,
+        turno_id=uuid4(),
+        chamada_id="chamada-1",
+        ferramenta="consultar",
+        acao_hash="a" * 64,
+    )
+    assert (
+        con.scalar(
+            chamada.values(
+                conversa_id=conversa,
+                aprovacao_id=aprovacao,
+                resultado={"texto": "dado da conversa"},
+            ).returning(invocacoes.c.efeito)
+        )
+        == "incerto"
+    )
+
+    with pytest.raises(IntegrityError, match="ux_invocacoes_chamada"), con.begin_nested():
+        con.execute(chamada)
+    with pytest.raises(IntegrityError, match="ux_invocacoes_aprovacao"), con.begin_nested():
+        con.execute(chamada.values(chamada_id="chamada-2", aprovacao_id=aprovacao))
+
+    sem_conversa = [
+        con.scalar(chamada.values(chamada_id=f"rotina-{n}").returning(invocacoes.c.id))
+        for n in (1, 2)
+    ]
+    con.execute(conversas.delete().where(conversas.c.id == conversa))
+    assert set(con.scalars(invocacoes.select().with_only_columns(invocacoes.c.id))) == set(
+        sem_conversa
+    )
+
+
+def _conferir_politica_mcp(con: Connection, usuario: UUID) -> None:
+    conectores = Conector.__table__
+    politicas = PoliticaFerramentaMCP.__table__
+    conector = con.scalar(
+        conectores.insert()
+        .values(usuario_id=usuario, nome="Agenda", url="https://example.com/mcp")
+        .returning(conectores.c.id)
+    )
+    criada = con.execute(
+        politicas.insert()
+        .values(usuario_id=usuario, conector_id=conector, ferramenta="listar", assinatura="a" * 64)
+        .returning(politicas.c.politica, politicas.c.confirmada_pelo_usuario)
+    ).one()
+    assert criada == ("revisor", False)
 
 
 def test_ida_e_volta_da_0028_e_unicidade_dos_pendentes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -81,9 +139,21 @@ def test_ida_e_volta_da_0028_e_unicidade_dos_pendentes(monkeypatch: pytest.Monke
             with engine.begin() as con:
                 _conferir_0028(con, legado)
                 con.execute(com_hash, dados | {"id": pendente})
+                assert (
+                    con.execute(
+                        text(
+                            com_hash.text
+                            + " ON CONFLICT (usuario_id, acao_hash) WHERE status = 'pendente' "
+                            "DO NOTHING RETURNING id"
+                        ),
+                        dados | {"id": uuid4()},
+                    ).first()
+                    is None
+                )
                 with pytest.raises(IntegrityError, match="ux_aprovacoes_acao_hash_pendente"):
                     with con.begin_nested():
                         con.execute(com_hash, dados | {"id": uuid4()})
+                con.execute(com_hash, dados | {"id": uuid4(), "hash": None})
                 con.execute(
                     text("UPDATE aprovacoes SET status = 'negada' WHERE id = :id"),
                     {"id": pendente},
@@ -93,6 +163,8 @@ def test_ida_e_volta_da_0028_e_unicidade_dos_pendentes(monkeypatch: pytest.Monke
                     text("SELECT status FROM aprovacoes WHERE acao_hash = :hash ORDER BY status"),
                     dados,
                 ).all() == ["pendente", "negada"]
+                _conferir_invocacoes(con, usuario, agente, legado)
+                _conferir_politica_mcp(con, usuario)
 
             command.downgrade(config, "0027")
             with engine.connect() as con:
