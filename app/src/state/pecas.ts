@@ -45,7 +45,15 @@ export const apagarRotina = (id: string) => api.delete<void>(`/v1/rotinas/${id}`
 export const executarRotina = (id: string) => api.post<{ execucao_id: string }>(`/v1/rotinas/${id}/executar`);
 export const execucoesDaRotina = (id: string) => api.get<ExecucaoRotina[]>(`/v1/rotinas/${id}/execucoes?limite=20`);
 
-export interface Conector { id: string; nome: string; url: string; ativo: boolean; tem_cabecalhos: boolean; estado: 'desconhecido' | 'ok' | 'erro'; n_ferramentas: number; ultimo_erro: string | null; criado_em: string }
+export interface Conector {
+  id: string; nome: string; url: string; ativo: boolean; tem_cabecalhos: boolean;
+  /** `indisponivel` (Fase 1): o servidor do conector não respondeu ou o login venceu; o conector continua na lista. */
+  estado: 'desconhecido' | 'ok' | 'erro' | 'indisponivel'; n_ferramentas: number; ultimo_erro: string | null; criado_em: string;
+  /** Fase 1 (PR 5b): ferramentas ainda não revisadas; enquanto houver, as rotinas com este conector ficam paradas. */
+  n_sem_classificacao?: number;
+  /** Fase 1 (PR 5b): quando a lista de ferramentas foi conferida no servidor do conector. */
+  verificado_em?: string | null;
+}
 export const listarConectores = () => api.get<Conector[]>('/v1/conectores');
 export const criarConector = (c: { nome: string; url: string; cabecalhos?: Record<string, string> }) => api.post<Conector>('/v1/conectores', c);
 export const alterarConector = (id: string, ativo: boolean) => api.patch<Conector>(`/v1/conectores/${id}`, { ativo });
