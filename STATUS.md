@@ -23,9 +23,9 @@
 
 Ordem dos PRs (todos contra `onda3`, CI verde, revisão cruzada):
 1. `fix/envio-sempre-cartao` (§4.2 passo 4): todo envio e ação destrutiva abre cartão; juiz só endurece; "Acesso total" não aprova envio. Teste: envio com juiz dizendo PERMITIR ainda abre cartão. **Claude** (revisão do Codex).
-2. `refactor/tabela-papeis` (passo 3): uma tabela só de papel → ferramentas e de `FERRAMENTAS_COM_CERCA`. **Codex** (revisão do Claude).
+2. ✅ `refactor/tabela-papeis` ([#16](https://github.com/heitorjsouza812-hub/Sora/pull/16), merge `a31c270`) (passo 3): uma tabela só de papel → ferramentas e de `FERRAMENTAS_COM_CERCA`. **Codex** (revisão do Claude).
 3. `feat/gateway` (passos 1, 2): `backend/app/gateway/`, registro, catálogo e MCP chamam `gateway.executar`; metadado "abre o próprio cartão" no catálogo; teste de varredura.
-4. `feat/gateway-ledger` (passos 5, 6, 7, 10): migração 0028, `acao_hash`, uso único, ledger.
+4. `feat/gateway-ledger` (passos 5, 6, 7, 10). A parte 4a, com a migração 0028 e o `hash_acao`, já entrou ([#17](https://github.com/heitorjsouza812-hub/Sora/pull/17), merge `c35e1eb`); falta o 4b, que liga a 0028 no fluxo: migração 0028, `acao_hash`, uso único, ledger.
 **O PR3 precisa cobrir antes do G1 (achados da revisão do Codex no PR #19, 2026-12-11):**
 - `navegador_acao` com `clicar`, tecla ou lote por ref (por exemplo, um botão "Enviar") é autorizado com 0 cartões com o juiz PERMITIR e em "Acesso total" (`navegador/arvore/ferramentas.py:89`, `revisor/execucao.py:404`).
 - `executar_comando` com `com_internet` passa sem cartão (`computador/__init__.py:110`). O gateway tem de exigir cartão para comando que pode ter efeito externo.
@@ -127,7 +127,7 @@ PR de teste da 0.2: [#3](https://github.com/heitorjsouza812-hub/Sora/pull/3) (`c
 | `STATUS.md`, `.github/**`, `CLAUDE.md`, `AGENTS.md`, `log/**`, `docs/benchmarks/**` | Tech Lead | 2026-11-25 | §9 |
 | `backend/app/revisor/**`, `backend/prompts/revisor_acoes.*` (versão nova do prompt, sem apagar a v1), `backend/app/agentes/middleware/revisor.py`, testes do revisor; `backend/app/agentes/ancora.py` só no ponto do `somente_leitura` (~312) | Claude | 2026-12-10 | Fase 1, PR `fix/envio-sempre-cartao` ([#19](https://github.com/heitorjsouza812-hub/Sora/pull/19)). O Codex não iniciava (Modo de desenvolvedor do Windows desligado) e o Heitor passou o PR ao Claude; revisão do Codex |
 | `backend/app/ferramentas/permissoes.py`, `backend/app/agentes/montagem.py`, `backend/app/agentes/middleware/cerca.py`, importadores das tabelas (`api/agentes.py`, `api/compartilhar.py`, `bot_por_descricao.py`, `rascunhos_bot.py`, `middleware/limites.py`, só o necessário) e testes | Codex | 2026-12-10 | Fase 1, PR `refactor/tabela-papeis` ([#16](https://github.com/heitorjsouza812-hub/Sora/pull/16)) |
-| `backend/migrations/versions/0028_*`, `backend/app/modelos/tabelas.py`, `backend/app/modelos/enumeracoes.py`, `backend/app/gateway/hash_acao.py` e testes novos | Codex | 2026-12-10 | Fase 1, PR `feat/gateway-migracao` (0028 + hash, sem ligar no fluxo) |
+| `backend/app/gateway/**`, `backend/app/ferramentas/{registro,catalogo_preguicoso}.py`, `backend/app/conectores/{servidores,carregar}.py`, `backend/app/agentes/{ancora,montagem}.py`, `backend/app/agentes/middleware/{revisor,conversa}.py` e `backend/app/revisor/**` (estes dois só depois do merge do #19), `backend/app/sistema1/atalhos_equipe.py`, `backend/workers/{conversa,canal,rotinas}.py` (só as chamadas do host), `backend/app/navegador/arvore/ferramentas.py` (só a ligação) e testes | Codex | 2026-12-11 | Fase 1, PR `feat/gateway` (PR3). A 0028 (#17) e a tabela única (#16) já estão no `onda3` |
 | `app/src/components/settings/**`, API de conectores em `app/src/api/` e testes | Claude | 2026-12-10 | Fase 1, PR `feat/mcp-politica-ui` (rascunho até o 5b) |
 | `backend/workers/cadeia.py` e testes | Codex | 2026-12-10 | PR `fix/planejar-cadeia-erro` ([#18](https://github.com/heitorjsouza812-hub/Sora/pull/18)) |
 | `backend/pyproject.toml`, `backend/uv.lock` | Tech Lead | 2026-11-25 | 0.2 (`pytest-repeat`); liberado depois do `f2fb882` (pedir lock antes de mudar) |
