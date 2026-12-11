@@ -351,22 +351,34 @@ async def conferir_acao(
     """``None`` = pode rodar. Texto = resultado que volta ao modelo no lugar da ferramenta."""
     from app.ferramentas.rotulos import rotulo_do_passo
     from app.revisor.acoes import regra_permite
-    from app.revisor.decisoes import cartao_obrigatorio
+    from app.revisor.decisoes import (
+        CLASSES_SEMPRE_CARTAO,
+        cartao_obrigatorio,
+        ferramenta_externa,
+    )
     from app.revisor.juiz import avaliar_acao
 
     if cuida_do_proprio_cartao(nome):
         return None
-    # Envio para fora, ação destrutiva e efeito em ferramenta externa: o cartão abre sempre
-    # (decisão de 2026-11-28). Avaliado ANTES de qualquer atalho: nem a lista LIVRE, nem a
-    # anotação de leitura do MCP, nem o modo, nem uma regra "sempre permitir", nem o juiz
-    # dispensam; o juiz só endurece.
+    # Decisão do Heitor de 2026-12-11 (``decisoes.cartao_obrigatorio``), avaliada ANTES de
+    # qualquer atalho (lista LIVRE, anotação de leitura do MCP):
+    # - ação com consequência (envio para outra pessoa, pagamento, apagar): cartão sempre, em
+    #   todos os modos; nem o modo, nem uma regra "sempre permitir", nem o juiz dispensam;
+    # - conector/MCP sem consequência (ler, criar ou editar no espaço do usuário): faz direto,
+    #   em todos os modos, salvo bloqueio absoluto;
+    # - ferramenta interna da Sora: a política de sempre (juiz, regra, modo; o juiz só endurece).
     obrigatorio = cartao_obrigatorio(
         {"ferramenta": nome, "argumentos": argumentos}, somente_leitura=somente_leitura
     )
-    if contexto.sem_supervisao and (
-        obrigatorio is not None or not pode_sem_supervisao(nome, somente_leitura=somente_leitura)
-    ):
-        return SEM_SUPERVISAO
+    sempre = obrigatorio in CLASSES_SEMPRE_CARTAO
+    externa = ferramenta_externa({"ferramenta": nome, "argumentos": argumentos})
+    if contexto.sem_supervisao:
+        # rotina: consequência é recusada com aviso (até a liberação para rotina do PR 5); o
+        # conector sem consequência roda direto; o resto segue a lista de seguras
+        if obrigatorio is not None or (
+            not externa and not pode_sem_supervisao(nome, somente_leitura=somente_leitura)
+        ):
+            return SEM_SUPERVISAO
     if nome == "computador_agir":
         from app.computador.teclado_local import marcar
 
@@ -375,11 +387,18 @@ async def conferir_acao(
     if politica is Politica.LIVRE:
         if obrigatorio is None:
             return None
-        politica = Politica.REVISOR  # ``readOnlyHint`` ou nome não liberam o obrigatório
+        politica = Politica.REVISOR  # ``readOnlyHint`` ou nome não liberam a consequência
 
     proposta = await _preparar_acao(nome, argumentos, contexto)
     acao = acao_do_cartao(nome, proposta, contexto, chamada_id)
     resumo = rotulo_do_passo(nome, argumentos)
+    if externa and obrigatorio is None:
+        from app.revisor.decisoes import bloqueio_absoluto
+
+        if bloqueio_absoluto(proposta.model_dump(mode="json")) is None:
+            # sem consequência no conector: faz direto (fica no ``registro_acoes``)
+            await _registrar(contexto, proposta, resumo, None)
+            return None
     existente = await _cartao_existente(contexto, acao)
     if existente is None and chamada_legada and cartoes_retomados:
         anterior = await _cartao_existente(contexto, {**acao, "chamada_id": chamada_legada})
@@ -421,13 +440,13 @@ async def conferir_acao(
         if politica is Politica.REVISOR and not bloqueada:
             from app.computador.teclado_local import dispensa_juiz, marcar
 
-            if obrigatorio is None and dispensa_juiz(nome, argumentos):
+            if not sempre and dispensa_juiz(nome, argumentos):
                 # Vela-12: teclado de edição no PC do usuário; a ponte só aceita editores locais
                 # nesta chamada (``app/computador/teclado_local.py``)
                 marcar(True)
                 await _registrar(contexto, proposta, resumo, None)
                 return None
-            if obrigatorio is None:
+            if not sempre:
                 async with abrir_sessao() as sessao:
                     liberada = await regra_permite(
                         sessao, contexto.usuario_id, contexto.agente_id, proposta
@@ -435,8 +454,8 @@ async def conferir_acao(
                 if liberada:
                     await _registrar(contexto, proposta, resumo, None)
                     return None
-            # Com cartão obrigatório o juiz ainda roda: diz quem recebe e o risco para o cartão,
-            # e o PERMITIR dele não libera nada.
+            # Com consequência o juiz ainda roda: diz quem recebe e o risco para o cartão, e o
+            # PERMITIR dele não libera nada.
             veredito = await avaliar_acao(
                 lambda s, p: chamar_modelo_revisor(contexto, s, p),
                 proposta,
@@ -471,10 +490,10 @@ async def conferir_acao(
         decisao = DecisaoAprovacao.NEGAR
     if str(decisao) in (DecisaoAprovacao.NEGAR.value, StatusAprovacao.NEGADA.value, "expirada"):
         return NEGADO
-    from app.revisor.decisoes import cartao_obrigatorio, e_envio
+    from app.revisor.decisoes import cartao_sempre, e_envio
 
     envio = e_envio(acao)
-    if envio or cartao_obrigatorio(acao) is not None:
+    if envio or cartao_sempre(acao):
         from app.modelos.tabelas import RegistroAcao
         from app.revisor.acoes import registrar_acao
 

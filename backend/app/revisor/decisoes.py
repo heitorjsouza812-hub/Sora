@@ -6,7 +6,7 @@ virtual do bot. Nunca vira permissão permanente:
 
 - mudar as próprias instruções (``propor_instrucoes``) e as demais ferramentas de cartão fixo;
 - envio externo (e-mail, mensagem, post): o cartão é Enviar/Descartar;
-- envio ou ação destrutiva pela regra de ``cartao_obrigatorio`` (sempre abre o cartão, então uma
+- envio ou ação destrutiva pela regra de ``cartao_sempre`` (sempre abre o cartão, então uma
   regra permanente nunca seria usada);
 - domínio novo em perfil logado, sugestão de melhoria, retomar o PC, alerta de programa
   bloqueado;
@@ -71,19 +71,23 @@ def e_envio(acao: dict[str, Any]) -> bool:
     return bool(_ENVIO.search(nome_real(acao)))
 
 
-# ---------- cartão obrigatório: envio para fora, ação destrutiva e efeito externo ----------
+# ---------- cartão obrigatório: ação com consequência ----------
 #
-# Decisão do Heitor de 2026-11-28 (``STATUS.md``; plano de correções §4.2 passo 4): todo envio
-# para fora (e-mail, mensagem, publicação, envio por conector/MCP) e toda ação destrutiva abrem
-# o cartão "Precisa de você", mesmo quando o pedido do usuário já cita o destino. A decisão é
-# daqui, em código: o juiz do revisor só pode endurecer (pedir cartão), nunca liberar; nenhum
-# modo de permissão aprova sozinho; uma regra "Sempre permitir" não libera nem é oferecida.
+# Decisão do Heitor de 2026-12-11 (substitui a de 2026-11-28 e a falha fechada da revisão do
+# PR #19): a Sora **faz direto**, sem cartão e em todos os modos, o que não tem consequência:
+# pesquisar, ler, navegar, e criar ou editar coisas no espaço do próprio usuário, inclusive por
+# conector/MCP com escrita não classificada. O cartão "Precisa de você" abre **só** antes de
+# ação com consequência, em todos os modos e sem "Sempre permitir":
 #
-# Ferramenta **externa** (conector/MCP) é falha fechada (revisão do Codex no PR #19): fora uma
-# leitura reconhecida pelo verbo, toda chamada é cartão obrigatório; a classificação por conector
-# feita pelo usuário (Fase 1, PR 5) libera depois o que for leitura. Ferramenta **interna** da
-# Sora (pendências, memória, mensagens entre bots, canais de equipe…) mexe em dado da própria
-# Sora e segue a política dela (``politica.py``): a regra vale para o que sai **para fora**.
+# (a) ``envio``: mandar para outra pessoa (e-mail, mensagem, post, publicação, comentário ou
+#     resposta para terceiros, convite, compartilhamento);
+# (b) ``pagamento``: comprar, pagar, assinar, transferir dinheiro;
+# (c) ``destrutivo``: apagar ou destruir.
+#
+# A decisão é daqui, em código: nem o juiz do revisor (que só endurece), nem o "Acesso total",
+# nem uma regra "Sempre permitir", nem a anotação de leitura do MCP (``readOnlyHint``) liberam
+# (a), (b) ou (c). Ferramenta **interna** da Sora (pendências, memória, mensagens entre bots,
+# canais de equipe…) mexe em dado da própria Sora e segue a política dela (``politica.py``).
 
 _VERBOS_DE_LEITURA = frozenset(
     {
@@ -94,45 +98,45 @@ _VERBOS_DE_LEITURA = frozenset(
     }
 )  # fmt: skip
 """Verbo de leitura reconhecido. Quando é o **primeiro** verbo do nome, o resto é substantivo
-(``get_post``, ``get_reply``, ``list_sent_messages``, ``slack_list_channels``): é leitura."""
+(``get_post``, ``get_reply``, ``list_orders``, ``slack_list_channels``): é leitura."""
 
 _VERBOS_DE_ENVIO = frozenset(
     {
         "send", "post", "reply", "publish", "tweet", "retweet", "forward", "share", "invite",
-        "notify", "broadcast", "submit", "comment", "email", "message", "dm",
+        "notify", "broadcast", "submit", "comment",
         "enviar", "responder", "postar", "publicar", "mandar", "encaminhar", "compartilhar",
         "convidar", "notificar", "divulgar", "submeter", "comentar",
     }
 )  # fmt: skip
-"""Manda algo para fora em nome do usuário: e-mail, mensagem, post, comentário, convite."""
+"""(a) Manda algo para outra pessoa: e-mail, mensagem, post, comentário, convite."""
+
+_VERBOS_DE_PAGAMENTO = frozenset(
+    {
+        "pay", "payment", "payments", "buy", "purchase", "checkout", "order", "subscribe",
+        "subscription", "transfer", "charge", "invoice", "refund",
+        "pagar", "pagamento", "pagamentos", "comprar", "compra", "compras", "assinar",
+        "assinatura", "transferir", "transferencia", "cobrar", "cobranca", "fatura",
+        "reembolsar", "reembolso", "pix", "boleto",
+    }
+)  # fmt: skip
+"""(b) Mexe com dinheiro: comprar, pagar, assinar, transferir (verbos e os substantivos que não
+deixam dúvida, como ``create_payment``; a mesma família de ``_PAGAMENTO_NOME``)."""
 
 _VERBOS_DESTRUTIVOS = frozenset(
     {
         "delete", "del", "remove", "rm", "rmdir", "destroy", "drop", "purge", "wipe", "erase",
-        "truncate", "trash", "unlink", "uninstall", "overwrite", "revoke",
+        "truncate", "trash", "unlink", "uninstall", "overwrite",
         "apagar", "remover", "excluir", "deletar", "destruir", "eliminar", "esvaziar",
-        "desinstalar", "sobrescrever", "descartar", "revogar",
+        "desinstalar", "sobrescrever", "descartar",
     }
 )  # fmt: skip
-"""Apaga, sobrescreve, desinstala ou revoga: pode não ter volta."""
-
-_VERBOS_DE_ESCRITA = frozenset(
-    {
-        "create", "update", "put", "patch", "write", "set", "add", "move", "archive", "upload",
-        "transfer", "pay", "edit", "modify", "insert", "append", "rename", "assign", "close",
-        "merge", "approve", "cancel", "schedule", "book", "subscribe", "unsubscribe", "run",
-        "execute", "trigger", "start", "stop", "import", "label", "mark", "star", "pin",
-        "criar", "atualizar", "escrever", "editar", "adicionar", "mover", "arquivar",
-        "transferir", "pagar", "renomear", "atribuir", "fechar", "aprovar", "cancelar",
-        "agendar", "executar", "inserir", "marcar",
-    }
-)  # fmt: skip
-"""Muda algo na ferramenta de fora (criar, atualizar, arquivar, subir, pagar…)."""
+"""(c) Apaga, destrói ou sobrescreve: pode não ter volta. ``archive`` fica de fora: arquivar
+costuma ter volta (o juiz ainda pode endurecer nas ferramentas que ele revisa)."""
 
 _CONJUNCOES = frozenset({"and", "then", "e", "depois", "plus"})
 """``list_and_delete``: o verbo depois da conjunção também conta."""
 
-_VERBOS = _VERBOS_DE_LEITURA | _VERBOS_DE_ENVIO | _VERBOS_DESTRUTIVOS | _VERBOS_DE_ESCRITA
+_VERBOS_DE_CONSEQUENCIA = _VERBOS_DE_ENVIO | _VERBOS_DE_PAGAMENTO | _VERBOS_DESTRUTIVOS
 
 _PREFIXOS_INTERNOS = ("navegador_", "computador_", "canal_", "canais_empresa", "conectores_")
 FERRAMENTAS_INTERNAS_EXTRAS = frozenset({"registrar_efeito_de_teste"})
@@ -141,10 +145,13 @@ FERRAMENTAS_INTERNAS_EXTRAS = frozenset({"registrar_efeito_de_teste"})
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _SEPARADORES = re.compile(r"[_\-.\s/:]+")
 
+CLASSES_SEMPRE_CARTAO = frozenset({"envio", "pagamento", "destrutivo"})
+"""As três classes de consequência: cartão sempre, em todos os modos, sem "Sempre permitir"."""
+
 DANO_DO_CARTAO_OBRIGATORIO = {
-    "envio": "Vai mandar algo para fora em seu nome; só sai com o seu sim.",
+    "envio": "Vai mandar algo para outra pessoa em seu nome; só sai com o seu sim.",
+    "pagamento": "Mexe com dinheiro (compra, pagamento ou assinatura); só acontece com o seu sim.",
     "destrutivo": "Apaga ou sobrescreve algo que pode não ter volta; só acontece com o seu sim.",
-    "externo": "Muda algo numa ferramenta conectada, fora da Sora; só acontece com o seu sim.",
 }
 """Texto do cartão quando o juiz não deu motivo de risco (ele disse PERMITIR)."""
 
@@ -177,52 +184,56 @@ def ferramenta_interna(nome: str) -> bool:
     )
 
 
-def _classe_externa(palavras: list[str], somente_leitura: bool | None) -> str | None:
-    verbos = [p for p in palavras if p in _VERBOS]
+def ferramenta_externa(acao: Any) -> bool:
+    """A ação usa uma ferramenta de conector/MCP (pelo nome real, também pelo catálogo)."""
+    if not isinstance(acao, dict) or acao.get("tipo") is not None:
+        return False
+    ferramenta = str(acao.get("ferramenta") or "")
+    return ferramenta == "chamar_conector" or not ferramenta_interna(nome_real(acao))
+
+
+def _consequencia(palavras: list[str]) -> str | None:
+    verbos = [p for p in palavras if p in _VERBOS_DE_LEITURA or p in _VERBOS_DE_CONSEQUENCIA]
     if verbos and verbos[0] in _VERBOS_DE_LEITURA:
         # leitura, a não ser que outro verbo venha depois de uma conjunção (list_and_delete)
-        depois = [
+        verbos = [
             p
             for anterior, p in pairwise(palavras)
-            if anterior in _CONJUNCOES and p in _VERBOS and p not in _VERBOS_DE_LEITURA
+            if anterior in _CONJUNCOES and p in _VERBOS_DE_CONSEQUENCIA
         ]
-        if not depois:
-            return None
-        verbos = depois
     if any(p in _VERBOS_DE_ENVIO for p in verbos):
         return "envio"
+    if any(p in _VERBOS_DE_PAGAMENTO for p in verbos):
+        return "pagamento"
     if any(p in _VERBOS_DESTRUTIVOS for p in verbos):
         return "destrutivo"
-    # Escrita ou nome sem verbo conhecido: falha fechada. A anotação de leitura do servidor
-    # (``readOnlyHint``) só vale para nome **sem** verbo (``forecast``): nome que diz enviar,
-    # apagar ou escrever e se declara leitura é contraditório, e a contradição pede o usuário.
-    return None if somente_leitura is True and not verbos else "externo"
+    return None
 
 
 def cartao_obrigatorio(acao: Any, *, somente_leitura: bool | None = None) -> str | None:
-    """``"envio"``, ``"destrutivo"`` ou ``"externo"`` quando a ação **sempre** abre o cartão;
-    ``None`` = segue a política de antes (juiz, regra, modo).
+    """``"envio"``, ``"pagamento"`` ou ``"destrutivo"`` quando a ação tem consequência e **sempre**
+    abre o cartão; ``None`` = sem consequência (segue a política de cada ferramenta).
 
     Decide pelo nome da ferramenta de verdade (conector pelo catálogo ou por ``chamar_conector``
     leva o nome no ``id``), em ``snake_case``, ``camelCase``, ``kebab-case``, com ponto ou com
-    ``__``. Ferramenta interna da Sora: sempre ``None``. Externa: leitura reconhecida → ``None``;
-    o resto é obrigatório. ``somente_leitura`` (``readOnlyHint`` do MCP) só libera nome sem
-    nenhum verbo (``forecast``), nunca nome de envio, destrutivo ou de escrita. Cartões com
-    ``tipo`` próprio (domínio, PC, sugestão…) têm regra própria, exceto ``rascunho_envio``.
+    ``__``. Ferramenta interna da Sora: sempre ``None``. ``somente_leitura`` (``readOnlyHint`` do
+    MCP) é aceito e ignorado de propósito: a anotação nunca libera nome com consequência. Cartões
+    com ``tipo`` próprio (domínio, PC, sugestão…) têm regra própria, exceto ``rascunho_envio``.
     """
+    del somente_leitura  # a anotação do servidor nunca libera (a), (b) ou (c)
     if not isinstance(acao, dict):
         return None
     tipo = acao.get("tipo")
     if tipo == "rascunho_envio":
         return "envio"
-    if tipo is not None:
+    if not ferramenta_externa(acao):
         return None
-    ferramenta = str(acao.get("ferramenta") or "")
-    real = nome_real(acao)
-    externa = ferramenta == "chamar_conector" or not ferramenta_interna(real)
-    if not externa:
-        return None
-    return _classe_externa(_palavras_do_nome(real), somente_leitura)
+    return _consequencia(_palavras_do_nome(nome_real(acao)))
+
+
+def cartao_sempre(acao: Any, *, somente_leitura: bool | None = None) -> bool:
+    """Ação com consequência (envio, pagamento ou destrutiva): nada dispensa o cartão."""
+    return cartao_obrigatorio(acao, somente_leitura=somente_leitura) in CLASSES_SEMPRE_CARTAO
 
 
 def _generica(ferramenta: str) -> bool:
@@ -250,7 +261,7 @@ def condicao_da_regra(acao: Any) -> dict[str, Any] | None:
     if (
         politica_da_ferramenta(ferramenta) is Politica.CARTAO_FIXO
         or e_envio(acao)
-        or cartao_obrigatorio(acao) is not None
+        or cartao_sempre(acao)
     ):
         return None
     bruta = acao.get("condicao")
@@ -289,7 +300,7 @@ def aceita_sempre(acao: Any, agente_id: UUID | None) -> bool:
 #
 # Em nenhum modo passam sozinhos os **bloqueios absolutos** (``bloqueio_absoluto``), as
 # ferramentas de cartão fixo (criar bot, mudar instruções, esquecer memória, apagar habilidade,
-# adicionar servidor MCP), envio para fora e ação destrutiva (``cartao_obrigatorio``) e nada de
+# adicionar servidor MCP), envio para fora e ação destrutiva (``cartao_sempre``) e nada de
 # rotina sem supervisão. Quem aplica: ``revisor/execucao.py``
 # (cartões do revisor) e ``computador/pc_usuario.py`` (cartão por programa do PC, só no total).
 
@@ -468,7 +479,7 @@ def aprova_sozinho(
     """O modo da conversa dispensa o cartão desta ação?
 
     ``perguntar`` nunca; rotina sem supervisão nunca; bloqueio absoluto, cartão fixo, envio para
-    fora e ação destrutiva (``cartao_obrigatorio``) nunca; ``total`` sim; ``automatico`` só com
+    fora e ação destrutiva (``cartao_sempre``) nunca; ``total`` sim; ``automatico`` só com
     ``risco_baixo``.
     """
     from app.revisor.politica import Politica, politica_da_ferramenta
@@ -477,7 +488,7 @@ def aprova_sozinho(
         return False
     if not isinstance(acao, dict) or bloqueio_absoluto(acao) is not None:
         return False
-    if cartao_obrigatorio(acao) is not None:
+    if cartao_sempre(acao):
         return False
     ferramenta = str(acao.get("ferramenta") or "")
     if ferramenta and politica_da_ferramenta(ferramenta) is Politica.CARTAO_FIXO:

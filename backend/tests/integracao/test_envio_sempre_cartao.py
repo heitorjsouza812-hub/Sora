@@ -1,10 +1,13 @@
 # ruff: noqa: F811
-"""Todo envio para fora e toda ação destrutiva abrem o cartão "Precisa de você" (Fase 1, PR 1),
+"""Ação com consequência abre o cartão "Precisa de você"; o resto a Sora faz direto (Fase 1, PR 1),
 com Postgres, Redis e a API de verdade (Docker) e ``SORA_MODELO_FALSO=1``.
 
-Decisão do Heitor de 2026-11-28 (``STATUS.md``) e ``docs/SORA_PLANO_CORRECOES_NO_LUGAR.md``
-§4.2 passo 4. Na L07 do ``onda3`` o juiz do revisor liberava o envio porque o pedido do usuário
-citava o destino (``revisor_acoes.v1.md``: "destino pedido explicitamente: PERMITIR").
+Decisão do Heitor de 2026-12-11 (substitui a de 2026-11-28): sem cartão, em todos os modos, o
+que não tem consequência (ler, navegar, criar e editar no espaço do usuário, também por
+conector/MCP); cartão sempre, em todos os modos e sem "Sempre permitir", antes de (a) envio para
+outra pessoa, (b) pagamento ou compra e (c) apagar ou destruir. Na L07 do ``onda3`` o juiz do
+revisor liberava o envio porque o pedido do usuário citava o destino (``revisor_acoes.v1.md``:
+"destino pedido explicitamente: PERMITIR").
 
 Tudo é de verdade (agente do LangChain com o ``MiddlewareRevisor``, ``conferir_acao``, juiz,
 cartão no banco, rota ``/v1/aprovacoes/{id}/decidir`` e central ``/v1/atencao``), menos dois
@@ -12,10 +15,11 @@ modelos, os dois do modelo falso: o do bot é um roteiro fixo (chama a ferrament
 responde) e o do juiz, no papel ``revisor``, responde PERMITIR com o destino pedido (o modelo
 falso comum bloqueia tudo e esconderia o furo).
 
-Casos: (a) envio com o juiz dizendo PERMITIR abre cartão e só envia depois do "Enviar", uma vez;
-(b) "Acesso total" com envio abre cartão; (c) ação destrutiva abre cartão, sem "Sempre
-permitir", e "Recusar" não apaga nada; regra "Sempre permitir" antiga não libera; (d) leitura
-segue sem cartão nenhum (0 linhas novas em ``aprovacoes``).
+Casos: envio com o juiz dizendo PERMITIR abre cartão e só envia depois do "Enviar", uma vez;
+"Acesso total" com envio abre cartão; ação destrutiva abre cartão, sem "Sempre permitir", e
+"Recusar" não apaga nada; regra "Sempre permitir" antiga não libera; matriz nos três modos
+contando as linhas em ``aprovacoes`` (consequência 1; escrita sem consequência, leitura e
+interna 0).
 """
 
 from __future__ import annotations
@@ -284,16 +288,22 @@ async def test_regra_sempre_permitir_antiga_nao_libera_envio(
 # ---------------------------------------------------------------- matriz do revisor
 
 OBRIGATORIAS: list[tuple[str, bool | None]] = [
-    ("create_issue", None),
-    ("create_status", None),
-    ("archive_channel", None),
     ("send__email", None),
     ("delete__file", None),
     ("mcp__x__send__email", None),
     (ENVIO, None),
-    ("mcp__notion__create_page", None),
     ("mcp__gmail__send_email", True),  # readOnlyHint não libera envio
     ("mcp__drive__delete_file", True),  # nem destrutiva
+    ("mcp__stripe__create_payment", None),  # pagamento
+    ("mcp__loja__buy_item", True),
+]
+DIRETAS: list[tuple[str, bool | None]] = [
+    # conector sem consequência: criar e editar no espaço do usuário (decisão de 2026-12-11)
+    ("create_issue", None),
+    ("create_status", None),
+    ("archive_channel", None),
+    ("mcp__notion__create_page", None),
+    ("mcp__drive__upload_file", None),
 ]
 SEM_CARTAO: list[tuple[str, bool | None]] = [
     ("buscar_web", None),
@@ -316,8 +326,9 @@ async def test_matriz_do_revisor_conta_linhas_em_aprovacoes(
     monkeypatch: pytest.MonkeyPatch,
     permissao: str,
 ) -> None:
-    """Cada obrigatória: 1 linha nova em ``aprovacoes``, turno pausado, nada rodou. Cada leitura
-    ou interna: 0 linhas, turno até o fim, rodou 1 vez e o juiz nem foi consultado."""
+    """Cada consequência: 1 linha nova em ``aprovacoes``, turno pausado, nada rodou. Cada escrita
+    sem consequência, leitura ou interna: 0 linhas, turno até o fim, rodou 1 vez e o juiz nem foi
+    consultado."""
     cliente, fabrica, _ = ambiente_fase_b
     email = f"matriz-{permissao}@exemplo.com"
     await entrar(cliente, fabrica, email)
@@ -325,7 +336,7 @@ async def test_matriz_do_revisor_conta_linhas_em_aprovacoes(
     prompts_do_juiz = _juiz_que_permite(monkeypatch)
     contexto = _contexto(usuario, agente_id, conversa, permissao)
 
-    for nome, somente_leitura in SEM_CARTAO:
+    for nome, somente_leitura in [*DIRETAS, *SEM_CARTAO]:
         antes = len(await _cartoes(fabrica, agente_id))
         pausou, rodou = await _uma_chamada(contexto, nome, somente_leitura, f"{conversa}-{nome}")
         assert (pausou, rodou) == (False, 1), nome
@@ -338,9 +349,13 @@ async def test_matriz_do_revisor_conta_linhas_em_aprovacoes(
         assert (pausou, rodou) == (True, 0), nome
         [novo] = [c for c in await _cartoes(fabrica, agente_id) if c.id not in antes]
         assert novo.acao["ferramenta"] == nome
-        assert novo.avaliacao["cartao_obrigatorio"] in {"envio", "destrutivo", "externo"}
-    # nenhuma aprovação automática, nem pelo juiz nem pelo modo
-    assert await _registros(fabrica, agente_id) == []
+        assert novo.avaliacao["cartao_obrigatorio"] in {"envio", "pagamento", "destrutivo"}
+    # só as escritas diretas ficam no registro de ações (sem cartão); nenhuma consequência passou
+    # pelo juiz nem pelo modo
+    registros = await _registros(fabrica, agente_id)
+    assert sorted(r.ferramenta for r in registros) == sorted(nome for nome, _ in DIRETAS)
+    assert all(r.aprovacao_id is None for r in registros)
+    assert not any("Aprovado automaticamente" in r.resumo for r in registros)
 
 
 # ---------------------------------------------------------------- (c): destrutiva

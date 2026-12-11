@@ -1,10 +1,11 @@
-"""Todo envio para fora e toda ação destrutiva abrem o cartão "Precisa de você" (Fase 1, PR 1).
+"""Ação com consequência abre o cartão "Precisa de você"; o resto a Sora faz direto (Fase 1, PR 1).
 
-Decisão do Heitor de 2026-11-28 (``STATUS.md``) e ``docs/SORA_PLANO_CORRECOES_NO_LUGAR.md``
-§4.2 passo 4: e-mail, mensagem, publicação, envio por conector/MCP e ação destrutiva **sempre**
-pedem o usuário, mesmo quando o pedido já cita o destino. O juiz do revisor só pode endurecer
-(pedir cartão), nunca liberar sozinho; o modo "Acesso total" e uma regra "Sempre permitir"
-antiga também não liberam. Leitura continua sem cartão nenhum.
+Decisão do Heitor de 2026-12-11 (substitui a de 2026-11-28): a Sora faz direto, sem cartão e em
+todos os modos, o que não tem consequência (ler, pesquisar, navegar, criar e editar no espaço do
+próprio usuário, inclusive por conector/MCP). O cartão abre **só** antes de (a) envio para outra
+pessoa, (b) pagamento ou compra e (c) apagar ou destruir, em todos os modos e sem "Sempre
+permitir": nem o juiz do revisor (que só endurece), nem o "Acesso total", nem uma regra antiga,
+nem o ``readOnlyHint`` do MCP liberam. Ferramentas internas da Sora seguem a política delas.
 
 Aqui a decisão em código (``cartao_obrigatorio``) e o ``conferir_acao`` com o juiz e a regra
 trocados por dublês (unitário). A prova com banco, Redis e agente de verdade está em
@@ -66,18 +67,29 @@ DESTRUTIVAS = {
         "conectores_executar_ferramenta", id="mcp__drive__delete_file", argumentos={}
     ),
 }
-EXTERNAS = {
-    # efeito em ferramenta de fora que não é envio nem destrutivo: falha fechada (revisão do
-    # Codex no PR #19); a classificação por conector do usuário (PR 5) libera o que for leitura
+PAGAMENTOS = {
+    "transferir dinheiro": _acao("mcp__banco__transfer_funds", valor=1),
+    "criar pagamento": _acao("mcp__stripe__create_payment", valor=10),
+    "comprar": _acao("mcp__loja__buy_item", sku="1"),
+    "pedido": _acao("mcp__loja__create_order", sku="1"),
+    "assinar": _acao("mcp__saas__subscribe", plano="pro"),
+    "em PT": _acao("mcp__banco__pagar_boleto", codigo="1"),
+}
+ESCRITAS_SEM_CONSEQUENCIA = {
+    # criar e editar no espaço do próprio usuário: faz direto (decisão de 2026-12-11)
     "criar issue": _acao("create_issue", titulo="x"),
     "criar status": _acao("create_status", texto="x"),
     "arquivar canal": _acao("archive_channel", canal="x"),
     "criar página por MCP": _acao("mcp__notion__create_page", titulo="x"),
     "atualizar por MCP": _acao("mcp__notion__update_page", id="1"),
+    "rascunho de e-mail": _acao("mcp__gmail__create_draft", para="a@b.com"),
     "subir arquivo": _acao("mcp__drive__upload_file", nome="x"),
-    "pagar": _acao("mcp__banco__transfer_funds", valor=1),
+    "evento no calendário dele": _acao("mcp__agenda__create_event", titulo="x"),
     "nome sem verbo": _acao("mcp__clima__forecast", cidade="x"),
     "chamar_conector sem id": _acao("chamar_conector"),
+    "pelo catálogo": _acao(
+        "conectores_executar_ferramenta", id="mcp__notion__create_page", argumentos={}
+    ),
 }
 SEM_CARTAO_OBRIGATORIO = {
     # leitura: nunca ganha cartão a mais (o substantivo não é o verbo)
@@ -110,7 +122,7 @@ SEM_CARTAO_OBRIGATORIO = {
     "computador virtual": _acao("computador_agir", alvo="virtual", acoes=[{"tipo": "clicar"}]),
     "navegador": _acao("navegador_acao", ref="@s1:e3", acao="clicar"),
 }
-OBRIGATORIAS = {**ENVIOS, **DESTRUTIVAS, **EXTERNAS}
+SEMPRE_CARTAO = {**ENVIOS, **PAGAMENTOS, **DESTRUTIVAS}
 
 
 @pytest.mark.parametrize("caso", sorted(ENVIOS))
@@ -123,9 +135,16 @@ def test_destrutiva_e_cartao_obrigatorio(caso: str) -> None:
     assert decisoes.cartao_obrigatorio(DESTRUTIVAS[caso]) == "destrutivo", caso
 
 
-@pytest.mark.parametrize("caso", sorted(EXTERNAS))
-def test_efeito_em_ferramenta_externa_e_cartao_obrigatorio(caso: str) -> None:
-    assert decisoes.cartao_obrigatorio(EXTERNAS[caso]) == "externo", caso
+@pytest.mark.parametrize("caso", sorted(PAGAMENTOS))
+def test_pagamento_e_cartao_obrigatorio(caso: str) -> None:
+    assert decisoes.cartao_obrigatorio(PAGAMENTOS[caso]) == "pagamento", caso
+
+
+@pytest.mark.parametrize("caso", sorted(ESCRITAS_SEM_CONSEQUENCIA))
+def test_escrita_sem_consequencia_nao_e_cartao_obrigatorio(caso: str) -> None:
+    acao = ESCRITAS_SEM_CONSEQUENCIA[caso]
+    assert decisoes.cartao_obrigatorio(acao) is None, caso
+    assert decisoes.ferramenta_externa(acao), caso
 
 
 @pytest.mark.parametrize("caso", sorted(SEM_CARTAO_OBRIGATORIO))
@@ -133,17 +152,13 @@ def test_leitura_e_interna_nao_sao_cartao_obrigatorio(caso: str) -> None:
     assert decisoes.cartao_obrigatorio(SEM_CARTAO_OBRIGATORIO[caso]) is None, caso
 
 
-@pytest.mark.parametrize("nome", ["mcp__gmail__send_email", "send__email", "delete__file"])
-def test_anotacao_de_leitura_nao_libera_envio_nem_destrutiva(nome: str) -> None:
-    """``readOnlyHint`` do servidor nunca vale para nome que diz enviar ou apagar."""
+@pytest.mark.parametrize(
+    "nome",
+    ["mcp__gmail__send_email", "send__email", "delete__file", "mcp__stripe__create_payment"],
+)
+def test_anotacao_de_leitura_nao_libera_consequencia(nome: str) -> None:
+    """``readOnlyHint`` do servidor nunca vale para nome que diz enviar, pagar ou apagar."""
     assert decisoes.cartao_obrigatorio(_acao(nome), somente_leitura=True) is not None
-
-
-def test_anotacao_de_leitura_so_libera_nome_sem_verbo() -> None:
-    assert decisoes.cartao_obrigatorio(_acao("mcp__clima__forecast"), somente_leitura=True) is None
-    assert decisoes.cartao_obrigatorio(_acao("mcp__x__create_item"), somente_leitura=True) == (
-        "externo"
-    )
 
 
 def test_toda_ferramenta_registrada_da_sora_e_interna() -> None:
@@ -173,24 +188,27 @@ def test_cartoes_especiais_nao_sao_cartao_obrigatorio() -> None:
     assert decisoes.cartao_obrigatorio("ilegível") is None
 
 
-@pytest.mark.parametrize("caso", sorted(OBRIGATORIAS))
+@pytest.mark.parametrize("caso", sorted(SEMPRE_CARTAO))
 @pytest.mark.parametrize("modo", MODOS)
-def test_nenhum_modo_aprova_o_obrigatorio_sozinho(caso: str, modo: str) -> None:
-    acao = OBRIGATORIAS[caso]
+def test_nenhum_modo_aprova_consequencia_sozinho(caso: str, modo: str) -> None:
+    acao = SEMPRE_CARTAO[caso]
+    assert decisoes.cartao_sempre(acao)
     for login in (True, False):
         assert not aprova_sozinho(modo, acao, perfil_tem_login=login), (caso, modo)
     assert not risco_baixo(acao, perfil_tem_login=False)
 
 
-@pytest.mark.parametrize("caso", sorted(OBRIGATORIAS))
-def test_sempre_permitir_nao_aparece_no_obrigatorio(caso: str) -> None:
-    acao = OBRIGATORIAS[caso]
+@pytest.mark.parametrize("caso", sorted(SEMPRE_CARTAO))
+def test_sempre_permitir_nao_aparece_na_consequencia(caso: str) -> None:
+    acao = SEMPRE_CARTAO[caso]
     assert condicao_da_regra(acao) is None, caso
     assert not decisoes.aceita_sempre(acao, uuid4())
 
 
 def test_sempre_permitir_continua_onde_ja_era_oferecido() -> None:
-    """No resto não muda: computador virtual e programa do PC continuam aceitando a regra."""
+    """No resto não muda: conector sem consequência, computador virtual e programa do PC
+    continuam aceitando a regra (o cartão deles ainda pode aparecer por bloqueio ou retomada)."""
+    assert condicao_da_regra(_acao("mcp__notion__create_page", titulo="x")) == {}
     assert condicao_da_regra(_acao("computador_agir", alvo="virtual")) == {"alvo": "virtual"}
     programa = {"ferramenta": "computador_pc_programa", "condicao": {"programa": "Notepad.exe"}}
     assert condicao_da_regra(programa) == {"programa": "notepad.exe"}
@@ -312,9 +330,11 @@ async def test_destrutiva_com_juiz_permitir_ainda_abre_cartao(execucao) -> None:
     assert registro["cartoes"][0]["avaliacao"]["cartao_obrigatorio"] == "destrutivo"
 
 
-@pytest.mark.parametrize("nome", ["mcp__gmail__send_email", "mcp__drive__delete_file"])
+@pytest.mark.parametrize(
+    "nome", ["mcp__gmail__send_email", "mcp__stripe__create_payment", "mcp__drive__delete_file"]
+)
 @pytest.mark.parametrize("modo", ["automatico", "total"])
-async def test_acesso_total_nao_aprova_envio_nem_destrutiva(execucao, nome, modo) -> None:
+async def test_acesso_total_nao_aprova_consequencia(execucao, nome, modo) -> None:
     """(b) "Acesso total" (e o automático) com envio ou destrutiva: cartão, nunca automático."""
     modulo, registro = execucao
     with pytest.raises(_Cartao):
@@ -355,14 +375,56 @@ async def test_efeito_interno_continua_com_o_juiz(execucao) -> None:
     assert registro["juiz"] == ["executar_comando"]
 
 
-@pytest.mark.parametrize("nome", ["create_issue", "archive_channel", "mcp__notion__create_page"])
+@pytest.mark.parametrize("caso", sorted(ESCRITAS_SEM_CONSEQUENCIA))
 @pytest.mark.parametrize("modo", MODOS)
-async def test_escrita_externa_com_juiz_permitir_abre_cartao(execucao, nome, modo) -> None:
+async def test_escrita_sem_consequencia_faz_direto(execucao, caso, modo) -> None:
+    """Criar e editar no espaço do usuário: sem cartão, sem juiz e sem regra, em todos os modos;
+    fica no ``registro_acoes``."""
     modulo, registro = execucao
+    registro["regra_libera"] = False
+    registro["decisao_do_juiz"] = DecisaoRevisor.BLOQUEAR  # nem chega ao juiz
+    acao = ESCRITAS_SEM_CONSEQUENCIA[caso]
+    resultado = await modulo.conferir_acao(
+        acao["ferramenta"], acao["argumentos"], _contexto(modo), chamada_id="c1"
+    )
+    assert resultado is None
+    assert registro["cartoes"] == [] and registro["juiz"] == [] and registro["regra"] == []
+    # a meta-ferramenta do catálogo é conferida no gancho do catálogo, com o nome de verdade
+    meta = acao["ferramenta"] == "conectores_executar_ferramenta"
+    assert len(registro["registros"]) == (0 if meta else 1)
+
+
+async def test_rotina_sem_supervisao_faz_direto_o_que_nao_tem_consequencia(execucao) -> None:
+    modulo, registro = execucao
+    contexto = ContextoFerramenta(
+        usuario_id=uuid4(), agente_id=uuid4(), conversa_id=uuid4(), sem_supervisao=True
+    )
+    resultado = await modulo.conferir_acao(
+        "mcp__notion__create_page", {}, contexto, chamada_id="c1"
+    )
+    assert resultado is None and registro["cartoes"] == []
+
+
+@pytest.mark.parametrize(
+    "nome", ["mcp__gmail__send_email", "mcp__stripe__create_payment", "mcp__drive__delete_file"]
+)
+async def test_rotina_sem_supervisao_recusa_consequencia(execucao, nome) -> None:
+    modulo, registro = execucao
+    contexto = ContextoFerramenta(
+        usuario_id=uuid4(), agente_id=uuid4(), conversa_id=uuid4(), sem_supervisao=True
+    )
+    resultado = await modulo.conferir_acao(nome, {}, contexto, chamada_id="c1")
+    assert resultado == modulo.SEM_SUPERVISAO and registro["cartoes"] == []
+
+
+async def test_bloqueio_absoluto_vale_no_conector_sem_consequencia(execucao) -> None:
+    """Sem consequência pelo nome, mas com senha nos argumentos: cartão (bloqueio absoluto)."""
+    modulo, registro = execucao
+    registro["regra_libera"] = False
     with pytest.raises(_Cartao):
-        await modulo.conferir_acao(nome, {"id": "1"}, _contexto(modo), chamada_id="c1")
-    assert registro["registros"] == [] and registro["regra"] == []
-    assert registro["cartoes"][0]["avaliacao"]["cartao_obrigatorio"] == "externo"
+        await modulo.conferir_acao(
+            "mcp__notion__create_page", {"senha": "x"}, _contexto("total"), chamada_id="c1"
+        )
 
 
 @pytest.mark.parametrize("nome", ["mcp__gmail__send_email", "mcp__drive__delete_file"])
