@@ -33,6 +33,12 @@ Ordem dos PRs (todos contra `onda3`, CI verde, revisão cruzada):
 - `navegador_acao` com `clicar`, tecla ou lote por ref (por exemplo, um botão "Enviar") é autorizado com 0 cartões com o juiz PERMITIR e em "Acesso total" (`navegador/arvore/ferramentas.py:89`, `revisor/execucao.py:404`).
 - `executar_comando` com `com_internet` passa sem cartão (`computador/__init__.py:110`). O gateway tem de exigir cartão para comando que pode ter efeito externo.
 
+**Para a Fase 2 (§5.1/§5.2), achados da revisão do #18 (merge `822351a`, 2026-12-11):**
+- Depois de `_criar_equipe` gravar `executando`, uma falha do Redis em `_publicar` ou `enfileirar` deixa a cadeia presa em `executando` com etapas `pendente` (`workers/cadeia.py:230-248`). O outbox resolve.
+- O prazo do ARQ (`job_timeout=360`) estourado durante o planejamento deixa a cadeia em `planejando` para sempre, porque nenhum reconciliador olha esse estado.
+- O diagnóstico do `test_navegador_worker` ainda não registra o estado da tarefa do worker nem a chave de saúde do ARQ.
+- `test_navegador_worker.py::test_fechar_aba_pela_api_libera_a_vaga_no_worker` teve 1 falha de Playwright no Windows (`ERR_ABORTED`), depois 20 de 20.
+
 **Pendência nova (não bloqueia):** `tests/integracao/test_fase_b_robustez.py::test_rumo_provedor_fora_do_ar_nao_impede_o_cartao_de_grupo` é instável no CI (rodada 48677404803). Causa provável, pelo Codex: uma corrida que já existia, em que a proposta de grupo aparece antes de a mensagem ser gravada.
 
 5. `feat/mcp-politica` (passos 8, 9): classificação por conector (API do Codex, UI do Claude) e MCP em paralelo.
