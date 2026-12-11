@@ -269,6 +269,8 @@ RISCO_BAIXO = {
 }
 RISCO_NAO_BAIXO = {
     "comando": _acao("executar_comando", comando="rm -rf /tmp/x"),
+    # escrita sem consequência: o total aprova; no Automático quem decide é o juiz, em
+    # ``conferir_acao`` (``test_envio_sempre_cartao.py``), não o risco baixo
     "conector que escreve": _acao("mcp__notion__create_page", titulo="x"),
     "computador virtual abrindo programa": _acao(
         "computador_agir", alvo="virtual", acoes=[{"tipo": "abrir", "programa": "navegador"}]

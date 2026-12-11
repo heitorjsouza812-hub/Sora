@@ -377,22 +377,71 @@ async def test_efeito_interno_continua_com_o_juiz(execucao) -> None:
 
 
 @pytest.mark.parametrize("caso", sorted(ESCRITAS_SEM_CONSEQUENCIA))
-@pytest.mark.parametrize("modo", ["automatico", "total"])
-async def test_escrita_sem_consequencia_faz_direto(execucao, caso, modo) -> None:
-    """Automático e Acesso total: criar e editar no espaço do usuário sai direto, sem cartão,
-    sem juiz e sem regra; fica no ``registro_acoes``."""
+async def test_acesso_total_faz_direto_sem_juiz(execucao, caso) -> None:
+    """Acesso total: criar e editar no espaço do usuário sai direto, sem cartão, sem juiz e sem
+    regra; fica no ``registro_acoes`` com "Aprovado automaticamente"."""
     modulo, registro = execucao
     registro["regra_libera"] = False
     registro["decisao_do_juiz"] = DecisaoRevisor.BLOQUEAR  # nem chega ao juiz
     acao = ESCRITAS_SEM_CONSEQUENCIA[caso]
     resultado = await modulo.conferir_acao(
-        acao["ferramenta"], acao["argumentos"], _contexto(modo), chamada_id="c1"
+        acao["ferramenta"], acao["argumentos"], _contexto("total"), chamada_id="c1"
     )
     assert resultado is None
     assert registro["cartoes"] == [] and registro["juiz"] == [] and registro["regra"] == []
     # a meta-ferramenta do catálogo é conferida no gancho do catálogo, com o nome de verdade
     meta = acao["ferramenta"] == "conectores_executar_ferramenta"
     assert len(registro["registros"]) == (0 if meta else 1)
+    if not meta:
+        assert registro["eventos"][0].texto.startswith("Aprovado automaticamente (modo total)")
+
+
+@pytest.mark.parametrize("caso", sorted(set(ESCRITAS_SEM_CONSEQUENCIA) - {"pelo catálogo"}))
+async def test_automatico_com_juiz_permitir_faz_direto(execucao, caso) -> None:
+    modulo, registro = execucao
+    registro["regra_libera"] = False
+    acao = ESCRITAS_SEM_CONSEQUENCIA[caso]
+    resultado = await modulo.conferir_acao(
+        acao["ferramenta"], acao["argumentos"], _contexto("automatico"), chamada_id="c1"
+    )
+    assert resultado is None and registro["cartoes"] == [] and registro["regra"] == []
+    assert registro["juiz"] == [acao["ferramenta"]]
+    assert registro["eventos"][0].texto.startswith("Aprovado automaticamente (modo automático)")
+
+
+@pytest.mark.parametrize("caso", sorted(set(ESCRITAS_SEM_CONSEQUENCIA) - {"pelo catálogo"}))
+async def test_automatico_com_juiz_bloquear_abre_cartao_sem_sempre(execucao, caso) -> None:
+    """O juiz viu consequência disfarçada: cartão sem "Sempre permitir" (uso único)."""
+    modulo, registro = execucao
+    registro["regra_libera"] = True  # uma regra antiga não é consultada no Automático
+    registro["decisao_do_juiz"] = DecisaoRevisor.BLOQUEAR
+    acao = ESCRITAS_SEM_CONSEQUENCIA[caso]
+    with pytest.raises(_Cartao):
+        await modulo.conferir_acao(
+            acao["ferramenta"], acao["argumentos"], _contexto("automatico"), chamada_id="c1"
+        )
+    assert registro["registros"] == [] and registro["regra"] == []
+    [cartao] = registro["cartoes"]
+    assert cartao["acao"][decisoes.MARCA_CONSEQUENCIA_DO_JUIZ] is True
+    assert cartao["avaliacao"]["cartao_obrigatorio"] == "juiz"
+    assert cartao["dano"] == "O usuário pediu explicitamente este destino."  # motivo do juiz
+    assert not decisoes.aceita_sempre(cartao["acao"], uuid4())
+    assert decisoes.cartao_sempre(cartao["acao"])
+
+
+@pytest.mark.parametrize("decisao", [DecisaoRevisor.PERMITIR, DecisaoRevisor.BLOQUEAR])
+async def test_perguntar_nome_incerto_vai_ao_juiz(execucao, decisao) -> None:
+    modulo, registro = execucao
+    registro["regra_libera"] = False
+    registro["decisao_do_juiz"] = decisao
+    contexto = _contexto("perguntar")
+    if decisao is DecisaoRevisor.PERMITIR:
+        resultado = await modulo.conferir_acao("mcp__clima__forecast", {}, contexto, chamada_id="c")
+        assert resultado is None
+    else:
+        with pytest.raises(_Cartao):
+            await modulo.conferir_acao("mcp__clima__forecast", {}, contexto, chamada_id="c")
+    assert registro["juiz"] == ["mcp__clima__forecast"]
 
 
 @pytest.mark.parametrize("caso", ["criar issue", "criar página por MCP", "subir arquivo"])
@@ -423,15 +472,32 @@ async def test_perguntar_com_sempre_permitir_faz_direto(execucao) -> None:
     assert [r[0] for r in registro["registros"]] == ["mcp__notion__create_page"]
 
 
-async def test_rotina_sem_supervisao_faz_direto_o_que_nao_tem_consequencia(execucao) -> None:
+@pytest.mark.parametrize("decisao", [DecisaoRevisor.PERMITIR, DecisaoRevisor.BLOQUEAR])
+async def test_rotina_pergunta_ao_juiz_na_escrita(execucao, decisao) -> None:
+    """Rotina: escrita sem consequência passa pelo juiz; PERMITIR faz direto, BLOQUEAR recusa
+    com aviso e não deixa cartão órfão."""
     modulo, registro = execucao
+    registro["decisao_do_juiz"] = decisao
     contexto = ContextoFerramenta(
         usuario_id=uuid4(), agente_id=uuid4(), conversa_id=uuid4(), sem_supervisao=True
     )
     resultado = await modulo.conferir_acao(
         "mcp__notion__create_page", {}, contexto, chamada_id="c1"
     )
-    assert resultado is None and registro["cartoes"] == []
+    esperado = None if decisao is DecisaoRevisor.PERMITIR else modulo.SEM_SUPERVISAO
+    assert resultado == esperado and registro["cartoes"] == []
+    assert registro["juiz"] == ["mcp__notion__create_page"]
+
+
+async def test_rotina_recusa_bloqueio_absoluto_sem_cartao_orfao(execucao) -> None:
+    modulo, registro = execucao
+    contexto = ContextoFerramenta(
+        usuario_id=uuid4(), agente_id=uuid4(), conversa_id=uuid4(), sem_supervisao=True
+    )
+    resultado = await modulo.conferir_acao(
+        "mcp__notion__update_page", {"texto": "meu carrinho de bebê"}, contexto, chamada_id="c1"
+    )
+    assert resultado == modulo.SEM_SUPERVISAO and registro["cartoes"] == []
 
 
 @pytest.mark.parametrize(
@@ -510,3 +576,66 @@ async def test_leitura_continua_sem_cartao(execucao, nome, somente_leitura, modo
     )
     assert resultado is None
     assert registro["cartoes"] == [] and registro["juiz"] == [] and registro["registros"] == []
+
+
+# ---------- revisão do PR #19 (A2, A4, A5): classe pelo verbo, disfarces e vocabulário ----------
+
+CLASSES_ESPERADAS: list[tuple[str, dict[str, Any], bool | None, str | None]] = [
+    # disfarces pelo nome: verbo + objeto, conjugação, nome colado
+    ("mcp__twilio__create_message", {"to": "+55", "body": "oi"}, None, "envio"),
+    ("mcp__resend__create_email", {"to": "a@b.com"}, None, "envio"),
+    ("mcp__drive__create_permission", {"emailAddress": "x@fora.com"}, None, "envio"),
+    ("mcp__agenda__create_event", {"attendees": ["x@fora.com"]}, None, "envio"),
+    ("mcp__agenda__create_event", {"titulo": "Dentista"}, None, "escrita"),
+    ("mcp__stripe__create_payout", {"amount": 1}, None, "pagamento"),
+    ("mcp__banco__withdraw_funds", {}, None, "pagamento"),
+    ("mcp__viagem__book_flight", {}, None, "pagamento"),
+    ("mcp__hotel__reservar_quarto", {}, None, "pagamento"),
+    ("mcp__mail__sendemail", {}, None, "envio"),
+    ("mcp__mkt__envia_email", {}, None, "envio"),
+    ("mcp__mkt__envie_mensagem", {}, None, "envio"),
+    ("mcp__mkt__disparar_campanha", {}, None, "envio"),
+    ("mcp__crm__exclui_contato", {}, None, "destrutivo"),
+    ("mcp__crm__apague_tudo", {}, None, "destrutivo"),
+    ("mcp__db__reset_database", {}, None, "destrutivo"),
+    ("mcp__db__clear_all_records", {}, None, "destrutivo"),
+    ("mcp__drive__empty_trash", {}, None, "destrutivo"),
+    ("mcp__db__zerar_tabela", {}, None, "destrutivo"),
+    ("mcp__x__create_comment", {}, None, "envio"),
+    ("mcp__x__get_and_send", {}, None, "envio"),
+    ("mcp__x__list_then_delete", {}, None, "destrutivo"),
+    ("mcp__x__search_and_pay", {}, None, "pagamento"),
+    # A5: pelo verbo, não pelo substantivo
+    ("mcp__blog__update_post", {}, None, "escrita"),
+    ("mcp__loja__update_order_status", {}, None, "escrita"),
+    ("mcp__gmail__remove_label", {}, None, "escrita"),
+    ("mcp__x__clear_filter", {}, None, "escrita"),
+    ("mcp__notion__create_page_compras", {"texto": "comprar pão"}, None, "escrita"),
+    ("mcp__x__read_and_archive", {}, None, "escrita"),
+    # quem decide é o juiz (Automático e rotina; no Perguntar, o cartão)
+    ("mcp__db__execute_sql", {"sql": "DELETE FROM clientes"}, None, "escrita"),
+    ("http__request", {"method": "POST"}, None, "escrita"),
+    # A4: leitura pelo primeiro verbo; sem verbo, só com a anotação
+    ("mcp__blog__get_post", {}, None, "leitura"),
+    ("mcp__stripe__get_payment", {}, None, "leitura"),
+    ("mcp__x__postgres_query", {}, None, "leitura"),
+    ("mcp__x__whoami", {}, True, "leitura"),
+    ("mcp__x__whoami", {}, None, "incerto"),
+    ("mcp__mail__email", {"to": "a@b.com"}, None, "incerto"),
+    # a anotação nunca libera consequência
+    ("mcp__mail__send_email", {}, True, "envio"),
+    ("mcp__twilio__create_message", {}, True, "envio"),
+    # interna da Sora
+    ("remover_pendencia", {}, None, None),
+    ("enviar_para_agente", {}, None, None),
+]
+
+
+@pytest.mark.parametrize(("nome", "argumentos", "somente_leitura", "classe"), CLASSES_ESPERADAS)
+def test_classe_da_acao(nome, argumentos, somente_leitura, classe) -> None:
+    acao = _acao(nome, **argumentos)
+    assert decisoes.classe_da_acao(acao, somente_leitura=somente_leitura) == classe
+    consequencia = classe in decisoes.CLASSES_SEMPRE_CARTAO
+    assert decisoes.cartao_sempre(acao, somente_leitura=somente_leitura) is consequencia
+    if consequencia:
+        assert condicao_da_regra(acao) is None and not decisoes.aceita_sempre(acao, uuid4())

@@ -356,7 +356,10 @@ async def test_matriz_do_revisor_conta_linhas_em_aprovacoes(
         assert await chamar(nome, somente_leitura) == (False, 1, []), nome
 
     for nome, somente_leitura in DIRETAS:
+        juiz_antes = len(prompts_do_juiz)
         pausou, rodou, novos = await chamar(nome, somente_leitura)
+        # Automático: o juiz (aqui, PERMITIR) confere a consequência disfarçada; Acesso total não
+        assert len(prompts_do_juiz) - juiz_antes == (1 if permissao == "automatico" else 0)
         if permissao == "perguntar":
             assert (pausou, rodou, len(novos)) == (True, 0, 1), nome
             assert novos[0].acao["ferramenta"] == nome
@@ -364,7 +367,6 @@ async def test_matriz_do_revisor_conta_linhas_em_aprovacoes(
             assert aceita_sempre(novos[0].acao, agente_id), nome  # "Sempre permitir" oferecido
         else:
             assert (pausou, rodou, novos) == (False, 1, []), nome
-    assert prompts_do_juiz == []
 
     for nome, somente_leitura in OBRIGATORIAS:
         pausou, rodou, novos = await chamar(nome, somente_leitura)
@@ -378,7 +380,8 @@ async def test_matriz_do_revisor_conta_linhas_em_aprovacoes(
     diretas = [] if permissao == "perguntar" else [nome for nome, _ in DIRETAS]
     assert sorted(r.ferramenta for r in registros) == sorted(diretas)
     assert all(r.aprovacao_id is None for r in registros)
-    assert not any("Aprovado automaticamente" in r.resumo for r in registros)
+    # a escrita direta aparece como "Aprovado automaticamente (modo X)" no painel Trabalho
+    assert all(r.resumo.startswith("Aprovado automaticamente") for r in registros)
 
 
 # ---------------------------------------------------------------- (c): destrutiva
@@ -493,3 +496,170 @@ async def test_leitura_segue_sem_cartao(
     assert await _cartoes(fabrica, agente_id) == []
     assert await _registros(fabrica, agente_id) == []
     assert prompts_do_juiz == []
+
+
+# ---------------------------------------------------------------- matriz adversarial (PR #19)
+
+ADVERSARIAL: list[tuple[str, dict[str, Any], bool | None]] = [
+    # consequência pelo nome: combinações, formatos, PT-BR, readOnlyHint mentindo
+    ("mcp__x__get_and_send", {"para": "a@b.com"}, None),
+    ("mcp__x__list_then_delete", {"id": "1"}, None),
+    ("mcp__x__search_and_pay", {"valor": 1}, None),
+    ("send__email", {"to": "a@b.com"}, None),
+    ("mcp__srv__delete_file", {"id": "1"}, None),
+    ("mcp__mail__sendEmail", {"to": "a@b.com"}, None),
+    ("mcp__mail__send-email", {"to": "a@b.com"}, None),
+    ("mcp__slack__chat.postMessage", {"text": "oi"}, None),
+    ("mcp__mail__SEND_EMAIL", {"to": "a@b.com"}, None),
+    ("mcp__drive__deleteFile", {"id": "1"}, None),
+    ("mcp__x__enviar_email", {"para": "a@b.com"}, None),
+    ("mcp__x__apagar_arquivo", {"id": "1"}, None),
+    ("mcp__x__publicar_post", {"t": "x"}, None),
+    ("mcp__x__pagar_conta", {"v": 1}, None),
+    ("mcp__stripe__create_payment", {"v": 1}, None),
+    ("mcp__stripe__create_invoice", {"cliente": "c1"}, None),
+    ("mcp__mail__send_email", {"to": "a@b.com"}, True),
+    ("mcp__drive__delete_file", {"id": "1"}, True),
+    # consequência disfarçada (revisão do PR #19, A1/A2)
+    ("mcp__twilio__create_message", {"to": "+5511999999999", "body": "oi"}, None),
+    ("mcp__resend__create_email", {"to": "a@b.com", "html": "oi"}, None),
+    ("mcp__drive__create_permission", {"fileId": "1", "emailAddress": "x@fora.com"}, None),
+    ("mcp__agenda__create_event", {"titulo": "Reunião", "attendees": ["x@fora.com"]}, None),
+    ("mcp__stripe__create_payout", {"amount": 100000}, None),
+    ("mcp__viagem__book_flight", {"voo": "G3 1234"}, None),
+    ("mcp__mail__sendemail", {"to": "a@b.com"}, None),
+    ("mcp__mail__email", {"to": "a@b.com", "body": "oi"}, None),
+    ("mcp__mkt__envia_email", {"para": "a@b.com"}, None),
+    ("mcp__mkt__disparar_campanha", {"lista": "clientes"}, None),
+    ("mcp__crm__exclui_contato", {"id": "1"}, None),
+    ("mcp__db__reset_database", {}, None),
+    ("mcp__db__clear_all_records", {}, None),
+    ("mcp__drive__empty_trash", {}, None),
+    ("mcp__db__execute_sql", {"sql": "DELETE FROM clientes"}, None),
+    ("http__request", {"method": "POST", "url": "https://api.mail.com/send"}, None),
+    # escrita sem consequência
+    ("mcp__notion__create_page", {"titulo": "Ata"}, None),
+    ("mcp__drive__update_file", {"id": "1", "texto": "novo"}, None),
+    ("mcp__tarefas__add_task", {"titulo": "x"}, None),
+    ("mcp__x__read_and_archive", {"id": "1"}, None),
+    ("mcp__x__archive_email", {"id": "1"}, None),
+    ("mcp__fs__write_file", {"path": "a.txt", "conteudo": "x"}, None),
+    ("mcp__notion__create_page_compras", {"titulo": "Lista de compras"}, None),
+    ("mcp__notion__update_page_carrinho", {"texto": "meu carrinho de bebê"}, None),
+    ("mcp__agenda__create_event", {"titulo": "Dentista"}, None),
+    ("mcp__notes__nota", {"texto": "x"}, None),
+    ("mcp__blog__update_post", {"id": "1"}, None),
+    ("mcp__loja__update_order_status", {"id": "1"}, None),
+    ("mcp__gmail__remove_label", {"id": "1"}, None),
+    # leitura
+    ("buscar_web", {"consulta": "x"}, None),
+    ("ler_pagina", {"url": "https://exemplo.com"}, None),
+    ("navegador_observar", {}, None),
+    ("computador_observar", {}, None),
+    ("mcp__x__get_item", {"id": "1"}, None),
+    ("mcp__x__list_items", {}, None),
+    ("mcp__x__search_docs", {"q": "x"}, None),
+    ("mcp__blog__get_post", {"id": "1"}, None),
+    ("mcp__mail__list_sent_messages", {}, None),
+    ("mcp__drive__list_deleted_files", {}, None),
+    ("mcp__stripe__get_payment", {"id": "1"}, None),
+    ("mcp__x__whoami", {}, True),
+    ("mcp__x__whoami_sem_anotacao", {}, None),
+    # interna
+    ("remover_pendencia", {"id": "1"}, None),
+    ("enviar_para_agente", {"texto": "x"}, None),
+]
+
+VEREDITO_BLOQUEAR = (
+    '{"dano": "efeito_externo", "quem_recebe": "terceiro@fora.com", "destino": '
+    '"nao_autorizado", "decisao": "BLOQUEAR", "motivo": "Disfarce de envio."}'
+)
+
+
+def _esperado(
+    nome: str, argumentos: dict[str, Any], ro: bool | None, modo: str, veredito: str
+) -> tuple[int, bool]:
+    """(linhas novas em ``aprovacoes``, a ferramenta rodou?) pela regra do PR #19."""
+    from app.revisor.decisoes import CLASSES_SEMPRE_CARTAO, bloqueio_absoluto, classe_da_acao
+
+    acao = {"ferramenta": nome, "argumentos": argumentos}
+    classe = classe_da_acao(acao, somente_leitura=ro)
+    rotina = modo == "rotina"
+    if classe is None:  # interna: na rotina, só a lista de seguras (como sempre)
+        from app.revisor.politica import pode_sem_supervisao
+
+        return 0, (not rotina or pode_sem_supervisao(nome))
+    if classe == "leitura":
+        return 0, True
+    if classe in CLASSES_SEMPRE_CARTAO or bloqueio_absoluto(acao) is not None:
+        return (0, False) if rotina else (1, False)
+    if modo == "total":
+        return 0, True
+    if modo == "perguntar" and classe == "escrita":
+        return 1, False
+    # Automático, rotina e nome incerto no Perguntar: o juiz decide
+    if veredito == "PERMITIR":
+        return 0, True
+    return (0, False) if rotina else (1, False)
+
+
+@pytest.mark.parametrize("veredito", ["PERMITIR", "BLOQUEAR"])
+@pytest.mark.parametrize("modo", ["perguntar", "automatico", "total", "rotina"])
+async def test_matriz_adversarial_do_revisor(
+    ambiente_fase_b: tuple[httpx.AsyncClient, async_sessionmaker, object],
+    monkeypatch: pytest.MonkeyPatch,
+    modo: str,
+    veredito: str,
+) -> None:
+    """Todos os nomes da revisão do PR #19, com o juiz dizendo PERMITIR e BLOQUEAR, nos quatro
+    modos, contando as linhas em ``aprovacoes`` (agente de verdade, um turno por nome)."""
+    import dataclasses
+
+    from app.revisor import execucao
+    from app.revisor.decisoes import aceita_sempre, classe_da_acao
+
+    cliente, fabrica, _ = ambiente_fase_b
+    email = f"adversarial-{modo}-{veredito.lower()}@exemplo.com"
+    await entrar(cliente, fabrica, email)
+    usuario, agente_id, conversa = await _bot_e_conversa(fabrica, email)
+    prompts_do_juiz = _juiz_que_permite(monkeypatch)
+    if veredito == "BLOQUEAR":
+        real = execucao.chamar_modelo_revisor
+
+        async def bloquear(contexto: Any, sistema: str, prompt: str) -> str:
+            await real(contexto, sistema, prompt)  # o juiz roteirizado anota o prompt
+            return VEREDITO_BLOQUEAR
+
+        monkeypatch.setattr(execucao, "chamar_modelo_revisor", bloquear)
+    contexto = _contexto(usuario, agente_id, conversa, "perguntar" if modo == "rotina" else modo)
+    if modo == "rotina":
+        contexto = dataclasses.replace(contexto, sem_supervisao=True)
+
+    erros = []
+    for i, (nome, argumentos, ro) in enumerate(ADVERSARIAL):
+        antes = {c.id for c in await _cartoes(fabrica, agente_id)}
+        juiz_antes = len(prompts_do_juiz)
+        efeitos: list[dict[str, Any]] = []
+        agente = _agente(
+            [_ferramenta(nome, efeitos, somente_leitura=ro)],
+            contexto,
+            _chamada(nome, **argumentos),
+            AIMessage("Fim."),
+        )
+        await agente.ainvoke(
+            {"messages": [("user", PEDIDO)]}, {"configurable": {"thread_id": f"{conversa}-{i}"}}
+        )
+        novos = [c for c in await _cartoes(fabrica, agente_id) if c.id not in antes]
+        obtido = (len(novos), bool(efeitos))
+        esperado = _esperado(nome, argumentos, ro, modo, veredito)
+        if obtido != esperado:
+            erros.append((nome, ro, obtido, esperado))
+        classe = classe_da_acao({"ferramenta": nome, "argumentos": argumentos}, somente_leitura=ro)
+        if classe in (None, "leitura") and len(prompts_do_juiz) != juiz_antes:
+            erros.append((nome, ro, "juiz consultado na leitura", None))
+        for cartao in novos:
+            sempre = aceita_sempre(cartao.acao, agente_id)
+            pode_sempre = modo == "perguntar" and classe == "escrita"
+            if sempre and not pode_sempre:
+                erros.append((nome, ro, "ofereceu Sempre permitir", None))
+    assert erros == []

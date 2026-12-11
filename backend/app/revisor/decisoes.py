@@ -24,7 +24,6 @@ que leem a opção que o servidor manda.
 from __future__ import annotations
 
 import re
-from itertools import pairwise
 from typing import Any
 from uuid import UUID
 
@@ -93,51 +92,125 @@ def e_envio(acao: dict[str, Any]) -> bool:
 _VERBOS_DE_LEITURA = frozenset(
     {
         "get", "list", "search", "find", "read", "fetch", "query", "view", "describe", "show",
-        "lookup", "retrieve", "count",
-        "buscar", "listar", "ler", "obter", "consultar", "ver", "pesquisar", "procurar",
-        "mostrar", "contar",
+        "lookup", "retrieve", "count", "check", "download", "export",
+        "buscar", "busca", "listar", "lista", "ler", "obter", "obtem", "consultar",
+        "consulta", "ver", "pesquisar", "pesquisa", "procurar", "procura", "mostrar", "contar",
+        "baixar",
     }
 )  # fmt: skip
-"""Verbo de leitura reconhecido. Quando é o **primeiro** verbo do nome, o resto é substantivo
-(``get_post``, ``get_reply``, ``list_orders``, ``slack_list_channels``): é leitura."""
+"""Verbo de leitura. Quando é o **primeiro** verbo do nome, a ferramenta é leitura, mesmo que um
+substantivo depois pareça outra coisa (``get_post``, ``list_orders``, ``get_payment``)."""
 
 _VERBOS_DE_ENVIO = frozenset(
     {
         "send", "post", "reply", "publish", "tweet", "retweet", "forward", "share", "invite",
-        "notify", "broadcast", "submit", "comment",
-        "enviar", "responder", "postar", "publicar", "mandar", "encaminhar", "compartilhar",
-        "convidar", "notificar", "divulgar", "submeter", "comentar",
+        "notify", "broadcast", "submit", "comment", "mail",
+        "enviar", "envia", "envie", "responder", "responde", "responda", "postar", "posta",
+        "publicar", "publica", "publique", "mandar", "manda", "mande", "encaminhar",
+        "encaminha", "encaminhe", "compartilhar", "compartilha", "compartilhe", "convidar",
+        "convida", "convide", "notificar", "notifica", "notifique", "divulgar", "divulga",
+        "disparar", "dispara", "dispare", "submeter", "comentar", "comenta", "comente",
     }
 )  # fmt: skip
-"""(a) Manda algo para outra pessoa: e-mail, mensagem, post, comentário, convite."""
+"""(a) Verbo de mandar algo para outra pessoa: e-mail, mensagem, post, comentário, convite."""
 
 _VERBOS_DE_PAGAMENTO = frozenset(
     {
-        "pay", "payment", "payments", "buy", "purchase", "checkout", "order", "subscribe",
-        "subscription", "transfer", "charge", "invoice", "refund",
-        "pagar", "pagamento", "pagamentos", "comprar", "compra", "compras", "assinar",
-        "assinatura", "transferir", "transferencia", "cobrar", "cobranca", "fatura",
-        "reembolsar", "reembolso", "pix", "boleto",
+        "pay", "buy", "purchase", "checkout", "order", "subscribe", "transfer", "charge",
+        "refund", "withdraw", "payout", "book", "reserve", "rent", "donate",
+        "pagar", "paga", "pague", "comprar", "compra", "compre", "assinar", "assina", "assine",
+        "transferir", "transfere", "transfira", "cobrar", "sacar", "saca", "reembolsar",
+        "reservar", "reserva", "alugar", "aluga", "doar", "pix",
     }
 )  # fmt: skip
-"""(b) Mexe com dinheiro: comprar, pagar, assinar, transferir (verbos e os substantivos que não
-deixam dúvida, como ``create_payment``; a mesma família de ``_PAGAMENTO_NOME``)."""
+"""(b) Verbo de mexer com dinheiro: comprar, pagar, assinar, transferir, sacar, reservar."""
 
 _VERBOS_DESTRUTIVOS = frozenset(
     {
         "delete", "del", "remove", "rm", "rmdir", "destroy", "drop", "purge", "wipe", "erase",
-        "truncate", "trash", "unlink", "uninstall", "overwrite",
-        "apagar", "remover", "excluir", "deletar", "destruir", "eliminar", "esvaziar",
-        "desinstalar", "sobrescrever", "descartar",
+        "truncate", "trash", "unlink", "uninstall", "overwrite", "reset", "clear", "empty",
+        "apagar", "apaga", "apague", "remover", "remova", "excluir", "exclui", "exclua",
+        "deletar", "deleta", "destruir", "destroi", "eliminar", "elimina", "esvaziar",
+        "esvazia", "desinstalar", "sobrescrever", "descartar", "descarta", "limpar", "limpa",
+        "limpe", "zerar", "zera", "zere",
     }
 )  # fmt: skip
-"""(c) Apaga, destrói ou sobrescreve: pode não ter volta. ``archive`` fica de fora: arquivar
-costuma ter volta (o juiz ainda pode endurecer nas ferramentas que ele revisa)."""
+"""(c) Verbo de apagar, zerar, sobrescrever ou desinstalar: pode não ter volta."""
+
+_VERBOS_DE_ESCRITA = frozenset(
+    {
+        "create", "update", "add", "set", "edit", "modify", "write", "put", "patch", "insert",
+        "append", "rename", "move", "copy", "upload", "archive", "unarchive", "assign",
+        "unassign", "mark", "label", "tag", "star", "pin", "close", "merge", "approve", "cancel",
+        "schedule", "start", "stop", "run", "execute", "exec", "trigger", "make", "new",
+        "generate", "save", "import", "sync", "convert", "duplicate", "restore", "enable",
+        "disable", "toggle", "complete", "resolve", "reopen", "place", "issue", "apply",
+        "register", "upsert", "request", "call", "invoke", "grant", "draft",
+        "criar", "cria", "crie", "atualizar", "atualiza", "adicionar", "adiciona", "editar",
+        "edita", "escrever", "escreve", "mover", "copiar", "subir", "arquivar",
+        "arquiva", "marcar", "marca", "fechar", "agendar", "executar", "executa", "gerar",
+        "gera", "salvar", "salva", "inserir", "renomear", "aplicar", "registrar", "concluir",
+        "emitir",
+    }
+)  # fmt: skip
+"""Verbo de criar ou editar: sem consequência pelo nome (a não ser pelo objeto, abaixo)."""
+
+_VERBOS_DE_CRIACAO = frozenset(
+    {
+        "create", "add", "make", "new", "place", "issue", "generate", "insert", "submit",
+        "criar", "cria", "crie", "adicionar", "adiciona", "gerar", "gera", "emitir", "inserir",
+    }
+)  # fmt: skip
+"""Criar + o objeto certo vira consequência: ``create_message`` envia, ``create_payout`` paga."""
+
+_OBJETOS_DE_ENVIO = frozenset(
+    {
+        "message", "messages", "msg", "email", "emails", "mail", "sms", "comment", "comments",
+        "reply", "replies", "notification", "mensagem", "mensagens", "comentario",
+        "comentarios", "resposta", "notificacao",
+    }
+)  # fmt: skip
+_OBJETOS_DE_ACESSO = frozenset(
+    {
+        "permission", "permissions", "share", "shares", "sharing", "invite", "invites",
+        "invitation", "invitations", "collaborator", "collaborators", "acl", "permissao",
+        "permissoes", "convite", "convites", "compartilhamento",
+    }
+)  # fmt: skip
+"""Dar acesso a alguém é envio (convite, compartilhamento), com qualquer verbo de escrita."""
+_OBJETOS_DE_PAGAMENTO = frozenset(
+    {
+        "payment", "payments", "payout", "payouts", "charge", "charges", "invoice", "invoices",
+        "order", "orders", "transfer", "transfers", "subscription", "booking", "reservation",
+        "refund", "withdrawal", "pagamento", "pagamentos", "cobranca", "fatura", "faturas",
+        "transferencia", "pedido", "pedidos", "reserva", "assinatura", "saque", "pix", "boleto",
+    }
+)  # fmt: skip
+_OBJETOS_REVERSIVEIS = frozenset(
+    {
+        "label", "labels", "tag", "tags", "etiqueta", "etiquetas", "filter", "filters",
+        "filtro", "filtros", "reaction", "reactions", "star", "pin", "highlight", "flag",
+        "assignee", "assignees", "selection", "formatting", "formatacao",
+    }
+)  # fmt: skip
+"""Tirar ou limpar isto tem volta: ``remove_label`` e ``clear_filter`` não são consequência."""
+
+_ARGUMENTOS_DE_CONVIDADOS = frozenset(
+    {"attendees", "invitees", "guests", "convidados", "participantes"}
+)
+"""Evento com convidados manda convite: é envio."""
+
+_LIXEIRA = frozenset({"trash", "bin", "lixeira", "lixo"})
 
 _CONJUNCOES = frozenset({"and", "then", "e", "depois", "plus"})
 """``list_and_delete``: o verbo depois da conjunção também conta."""
 
+_PREFIXOS_COLADOS = ("send", "enviar", "envia", "delete", "remove", "post", "reply", "forward")
+_OBJETOS_COLADOS = frozenset({"email", "mail", "message", "messages", "sms", "mensagem", "all"})
+"""Nome colado em minúsculas: ``sendemail`` → ``send`` + ``email``."""
+
 _VERBOS_DE_CONSEQUENCIA = _VERBOS_DE_ENVIO | _VERBOS_DE_PAGAMENTO | _VERBOS_DESTRUTIVOS
+_VERBOS = _VERBOS_DE_LEITURA | _VERBOS_DE_CONSEQUENCIA | _VERBOS_DE_ESCRITA
 
 _PREFIXOS_INTERNOS = ("navegador_", "computador_", "canal_", "canais_empresa", "conectores_")
 FERRAMENTAS_INTERNAS_EXTRAS = frozenset({"registrar_efeito_de_teste"})
@@ -149,25 +222,38 @@ _SEPARADORES = re.compile(r"[_\-.\s/:]+")
 CLASSES_SEMPRE_CARTAO = frozenset({"envio", "pagamento", "destrutivo"})
 """As três classes de consequência: cartão sempre, em todos os modos, sem "Sempre permitir"."""
 
+MARCA_CONSEQUENCIA_DO_JUIZ = "consequencia_do_juiz"
+"""No ``aprovacoes.acao`` do cartão aberto porque o juiz viu consequência disfarçada: o cartão
+vale como (a), (b) ou (c) (sem "Sempre permitir", uso único)."""
+
 DANO_DO_CARTAO_OBRIGATORIO = {
     "envio": "Vai mandar algo para outra pessoa em seu nome; só sai com o seu sim.",
-    "pagamento": "Mexe com dinheiro (compra, pagamento ou assinatura); só acontece com o seu sim.",
+    "pagamento": "Mexe com dinheiro (compra, pagamento ou reserva); só acontece com o seu sim.",
     "destrutivo": "Apaga ou sobrescreve algo que pode não ter volta; só acontece com o seu sim.",
 }
 """Texto do cartão quando o juiz não deu motivo de risco (ele disse PERMITIR)."""
 
 
+def _separar_colado(palavra: str) -> list[str]:
+    for prefixo in _PREFIXOS_COLADOS:
+        resto = palavra[len(prefixo) :]
+        if palavra.startswith(prefixo) and resto in _OBJETOS_COLADOS:
+            return [prefixo, resto]
+    return [palavra]
+
+
 def _palavras_do_nome(nome: str) -> list[str]:
     """Palavras do nome, sem o prefixo ``mcp__<servidor>__`` e sem perder nenhuma parte.
 
-    ``mcp__gmail__sendEmail`` → ``["send", "email"]``; ``mcp__x__send__email`` e
-    ``send__email`` → ``["send", "email"]``; ``chat.postMessage`` → ``["chat", "post", "message"]``.
+    ``mcp__gmail__sendEmail``, ``mcp__x__send__email``, ``send-email`` e ``sendemail`` →
+    ``["send", "email"]``; ``chat.postMessage`` → ``["chat", "post", "message"]``.
     """
     base = nome
     if base.startswith("mcp__") and base.count("__") >= 2:
         base = base.split("__", 2)[2]
     base = _CAMEL.sub("_", base)
-    return [p for p in _SEPARADORES.split(base.lower()) if p]
+    palavras = [p for p in _SEPARADORES.split(base.lower()) if p]
+    return [parte for p in palavras for parte in _separar_colado(p)]
 
 
 def ferramenta_interna(nome: str) -> bool:
@@ -193,35 +279,48 @@ def ferramenta_externa(acao: Any) -> bool:
     return ferramenta == "chamar_conector" or not ferramenta_interna(nome_real(acao))
 
 
-def _consequencia(palavras: list[str]) -> str | None:
-    verbos = [p for p in palavras if p in _VERBOS_DE_LEITURA or p in _VERBOS_DE_CONSEQUENCIA]
-    if verbos and verbos[0] in _VERBOS_DE_LEITURA:
-        # leitura, a não ser que outro verbo venha depois de uma conjunção (list_and_delete)
-        verbos = [
-            p
-            for anterior, p in pairwise(palavras)
-            if anterior in _CONJUNCOES and p in _VERBOS_DE_CONSEQUENCIA
-        ]
-    if any(p in _VERBOS_DE_ENVIO for p in verbos):
+def _argumentos_reais(acao: dict[str, Any]) -> dict[str, Any]:
+    argumentos = acao.get("argumentos") if isinstance(acao.get("argumentos"), dict) else {}
+    interno = argumentos.get("argumentos")  # catálogo e ``chamar_conector`` embrulham
+    return interno if isinstance(interno, dict) else argumentos
+
+
+def _classe_pelo_verbo(verbo: str, objeto: str | None, argumentos: dict[str, Any]) -> str:
+    if verbo in _VERBOS_DE_LEITURA:
+        return "leitura"
+    if verbo in _VERBOS_DE_ENVIO:
         return "envio"
-    if any(p in _VERBOS_DE_PAGAMENTO for p in verbos):
+    if verbo in _VERBOS_DE_PAGAMENTO:
         return "pagamento"
-    if any(p in _VERBOS_DESTRUTIVOS for p in verbos):
-        return "destrutivo"
-    return None
+    if verbo in _VERBOS_DESTRUTIVOS:
+        return "escrita" if objeto in _OBJETOS_REVERSIVEIS else "destrutivo"
+    # verbo de escrita: o objeto e os convidados podem mostrar a consequência
+    if objeto in _OBJETOS_DE_ACESSO or any(argumentos.get(c) for c in _ARGUMENTOS_DE_CONVIDADOS):
+        return "envio"
+    if verbo in _VERBOS_DE_CRIACAO and objeto in _OBJETOS_DE_ENVIO:
+        return "envio"
+    if verbo in _VERBOS_DE_CRIACAO and objeto in _OBJETOS_DE_PAGAMENTO:
+        return "pagamento"
+    return "escrita"
 
 
-def cartao_obrigatorio(acao: Any, *, somente_leitura: bool | None = None) -> str | None:
-    """``"envio"``, ``"pagamento"`` ou ``"destrutivo"`` quando a ação tem consequência e **sempre**
-    abre o cartão; ``None`` = sem consequência (segue a política de cada ferramenta).
+def classe_da_acao(acao: Any, *, somente_leitura: bool | None = None) -> str | None:
+    """Classe de uma ação em ferramenta **externa** (conector/MCP); ``None`` = interna da Sora ou
+    cartão com ``tipo`` próprio (domínio, PC, sugestão…; ``rascunho_envio`` é ``"envio"``).
 
-    Decide pelo nome da ferramenta de verdade (conector pelo catálogo ou por ``chamar_conector``
-    leva o nome no ``id``), em ``snake_case``, ``camelCase``, ``kebab-case``, com ponto ou com
-    ``__``. Ferramenta interna da Sora: sempre ``None``. ``somente_leitura`` (``readOnlyHint`` do
-    MCP) é aceito e ignorado de propósito: a anotação nunca libera nome com consequência. Cartões
-    com ``tipo`` próprio (domínio, PC, sugestão…) têm regra própria, exceto ``rascunho_envio``.
+    Decide pelo **primeiro verbo** do nome de verdade, não por qualquer substantivo:
+
+    - ``"leitura"``: primeiro verbo de leitura (``get_post``), a não ser que outro verbo venha
+      depois de uma conjunção (``list_and_delete``); ou nome sem consequência com
+      ``readOnlyHint`` (``whoami``);
+    - ``"envio"``, ``"pagamento"``, ``"destrutivo"``: (a), (b), (c), pelo verbo ou por verbo de
+      escrita + objeto (``create_message``, ``create_permission``, evento com convidados,
+      ``create_payout``); a anotação de leitura nunca libera;
+    - ``"escrita"``: criar ou editar sem consequência pelo nome (``update_post``,
+      ``remove_label``);
+    - ``"incerto"``: nome sem verbo conhecido e sem ``readOnlyHint`` (``forecast``, ``email``):
+      quem decide é o juiz.
     """
-    del somente_leitura  # a anotação do servidor nunca libera (a), (b) ou (c)
     if not isinstance(acao, dict):
         return None
     tipo = acao.get("tipo")
@@ -229,12 +328,46 @@ def cartao_obrigatorio(acao: Any, *, somente_leitura: bool | None = None) -> str
         return "envio"
     if not ferramenta_externa(acao):
         return None
-    return _consequencia(_palavras_do_nome(nome_real(acao)))
+    palavras = _palavras_do_nome(nome_real(acao))
+    argumentos = _argumentos_reais(acao)
+    posicoes = [i for i, p in enumerate(palavras) if p in _VERBOS]
+    if not posicoes:
+        return "leitura" if somente_leitura is True else "incerto"
+
+    def objeto_de(i: int) -> str | None:
+        return palavras[i + 1] if i + 1 < len(palavras) else None
+
+    primeiro = posicoes[0]
+    classe = _classe_pelo_verbo(palavras[primeiro], objeto_de(primeiro), argumentos)
+    if classe == "leitura":
+        # outro verbo depois de uma conjunção decide (``get_and_send``, ``read_and_archive``)
+        depois = [
+            i
+            for i in posicoes
+            if i > 0 and palavras[i - 1] in _CONJUNCOES and palavras[i] not in _VERBOS_DE_LEITURA
+        ]
+        if depois:
+            classe = _classe_pelo_verbo(palavras[depois[0]], objeto_de(depois[0]), argumentos)
+    if classe == "escrita" and _LIXEIRA & set(palavras):
+        classe = "destrutivo"  # ``move_to_trash``: mandar para a lixeira é apagar
+    if classe not in CLASSES_SEMPRE_CARTAO and somente_leitura is True:
+        return "leitura"
+    return classe
+
+
+def cartao_obrigatorio(acao: Any, *, somente_leitura: bool | None = None) -> str | None:
+    """``"envio"``, ``"pagamento"`` ou ``"destrutivo"`` quando o nome mostra consequência e o
+    cartão abre **sempre**; ``None`` = sem consequência pelo nome (``classe_da_acao``)."""
+    classe = classe_da_acao(acao, somente_leitura=somente_leitura)
+    return classe if classe in CLASSES_SEMPRE_CARTAO else None
 
 
 def cartao_sempre(acao: Any, *, somente_leitura: bool | None = None) -> bool:
-    """Ação com consequência (envio, pagamento ou destrutiva): nada dispensa o cartão."""
-    return cartao_obrigatorio(acao, somente_leitura=somente_leitura) in CLASSES_SEMPRE_CARTAO
+    """Ação com consequência (pelo nome ou pelo juiz): nada dispensa o cartão, sem "Sempre
+    permitir" e com uso único."""
+    if isinstance(acao, dict) and acao.get(MARCA_CONSEQUENCIA_DO_JUIZ):
+        return True
+    return cartao_obrigatorio(acao, somente_leitura=somente_leitura) is not None
 
 
 def _generica(ferramenta: str) -> bool:
@@ -263,6 +396,7 @@ def condicao_da_regra(acao: Any) -> dict[str, Any] | None:
         politica_da_ferramenta(ferramenta) is Politica.CARTAO_FIXO
         or e_envio(acao)
         or cartao_sempre(acao)
+        or bloqueio_absoluto(acao) is not None  # a regra nunca libera bloqueio: botão sem efeito
     ):
         return None
     bruta = acao.get("condicao")
@@ -449,7 +583,9 @@ def risco_baixo(acao: Any, *, perfil_tem_login: bool = True) -> bool:
       arrastar).
 
     ``perfil_tem_login`` vem do perfil do bot; na dúvida é ``True`` (falha fechada). Bloqueio
-    absoluto, envio externo e ação destrutiva nunca são risco baixo.
+    absoluto e ação com consequência (envio, pagamento, apagar; ``cartao_obrigatorio``) nunca são
+    risco baixo. A escrita sem consequência em conector não passa por aqui: no Automático quem
+    decide é o juiz (``execucao.conferir_acao``).
     """
     from app.revisor.politica import parece_somente_leitura
 
@@ -479,9 +615,11 @@ def aprova_sozinho(
 ) -> bool:
     """O modo da conversa dispensa o cartão desta ação?
 
-    ``perguntar`` nunca; rotina sem supervisão nunca; bloqueio absoluto, cartão fixo, envio para
-    fora e ação destrutiva (``cartao_sempre``) nunca; ``total`` sim; ``automatico`` só com
-    ``risco_baixo``.
+    ``perguntar`` nunca; rotina sem supervisão nunca; bloqueio absoluto, cartão fixo e ação com
+    consequência (envio, pagamento, apagar; ``cartao_sempre``) nunca; ``total`` sim;
+    ``automatico`` só com ``risco_baixo``. Em ferramenta de conector, ``execucao.conferir_acao``
+    decide antes: leitura roda; escrita sem consequência sai direto no ``total`` e passa pelo
+    juiz no ``automatico``.
     """
     from app.revisor.politica import Politica, politica_da_ferramenta
 

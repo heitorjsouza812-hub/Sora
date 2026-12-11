@@ -27,7 +27,7 @@ from typing import Any
 from uuid import UUID
 
 from langgraph.types import interrupt
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.eventos.tipos import AprovacaoPedida
 from app.ferramentas.ambiente import emitir
@@ -36,6 +36,7 @@ from app.ferramentas.infra import abrir_sessao
 from app.ferramentas.propor_instrucoes import proposta_do_cartao
 from app.modelos.enumeracoes import AutorMensagem, DecisaoAprovacao, StatusAprovacao
 from app.modelos.tabelas import Aprovacao, Mensagem
+from app.revisor.decisoes import MARCA_CONSEQUENCIA_DO_JUIZ
 from app.revisor.esquemas import AcaoProposta, DecisaoRevisor
 from app.revisor.politica import Politica, pode_sem_supervisao, politica_da_ferramenta
 
@@ -170,7 +171,11 @@ async def _cartao_existente(
                 Aprovacao.usuario_id == contexto.usuario_id,
                 Aprovacao.agente_id == contexto.agente_id,
                 Aprovacao.etapa_id == contexto.etapa_id,
-                Aprovacao.acao == acao,
+                # o cartão aberto pelo juiz leva a marca de consequência disfarçada
+                or_(
+                    Aprovacao.acao == acao,
+                    Aprovacao.acao == {**acao, MARCA_CONSEQUENCIA_DO_JUIZ: True},
+                ),
             )
             .order_by(Aprovacao.expira_em.desc())
             .limit(1)
@@ -348,62 +353,62 @@ async def conferir_acao(
     cartoes_retomados: set[str] | None = None,
     somente_leitura: bool | None = None,
 ) -> str | None:
-    """``None`` = pode rodar. Texto = resultado que volta ao modelo no lugar da ferramenta."""
+    """``None`` = pode rodar. Texto = resultado que volta ao modelo no lugar da ferramenta.
+
+    Decisão do Heitor de 2026-12-11 (``STATUS.md``, 820bbbe) e revisão do PR #19. Em ferramenta
+    **externa** (conector/MCP), pela classe de ``decisoes.classe_da_acao``, avaliada antes de
+    qualquer atalho (lista LIVRE, anotação de leitura do MCP):
+
+    - ``leitura``: roda, em todos os modos e na rotina;
+    - (a) ``envio``, (b) ``pagamento``, (c) ``destrutivo``: cartão sempre, sem "Sempre
+      permitir"; nem o modo, nem uma regra, nem o juiz dispensam; a rotina recusa com aviso;
+    - ``escrita`` (criar ou editar sem consequência pelo nome) e ``incerto`` (nome sem verbo):
+      Acesso total faz direto; Automático e rotina perguntam ao juiz (PERMITIR faz direto;
+      BLOQUEAR, prazo ou erro é consequência disfarçada: cartão sem "Sempre permitir", ou recusa
+      na rotina); Perguntar abre o cartão com "Sempre permitir" na ``escrita`` e pergunta ao juiz
+      no ``incerto``.
+
+    Ferramenta **interna** da Sora segue a política dela (juiz, regra, modo; o juiz só endurece).
+    """
     from app.ferramentas.rotulos import rotulo_do_passo
     from app.revisor.acoes import regra_permite
+    from app.revisor.contaminacao import modo_efetivo
     from app.revisor.decisoes import (
         CLASSES_SEMPRE_CARTAO,
-        cartao_obrigatorio,
-        ferramenta_externa,
+        DANO_DO_CARTAO_OBRIGATORIO,
+        MARCA_CONSEQUENCIA_DO_JUIZ,
+        bloqueio_absoluto,
+        classe_da_acao,
     )
     from app.revisor.juiz import avaliar_acao
 
     if cuida_do_proprio_cartao(nome):
         return None
-    # Decisão do Heitor de 2026-12-11 (``decisoes.cartao_obrigatorio``), avaliada ANTES de
-    # qualquer atalho (lista LIVRE, anotação de leitura do MCP):
-    # - ação com consequência (envio para outra pessoa, pagamento, apagar): cartão sempre, em
-    #   todos os modos; nem o modo, nem uma regra "sempre permitir", nem o juiz dispensam;
-    # - conector/MCP sem consequência (ler, criar ou editar no espaço do usuário): faz direto,
-    #   em todos os modos, salvo bloqueio absoluto;
-    # - ferramenta interna da Sora: a política de sempre (juiz, regra, modo; o juiz só endurece).
-    obrigatorio = cartao_obrigatorio(
+    classe = classe_da_acao(
         {"ferramenta": nome, "argumentos": argumentos}, somente_leitura=somente_leitura
     )
-    sempre = obrigatorio in CLASSES_SEMPRE_CARTAO
-    externa = ferramenta_externa({"ferramenta": nome, "argumentos": argumentos})
-    if contexto.sem_supervisao:
-        # rotina: consequência é recusada com aviso (até a liberação para rotina do PR 5); o
-        # conector sem consequência roda direto; o resto segue a lista de seguras
-        if obrigatorio is not None or (
-            not externa and not pode_sem_supervisao(nome, somente_leitura=somente_leitura)
-        ):
-            return SEM_SUPERVISAO
+    externa = classe is not None
+    obrigatorio = classe if classe in CLASSES_SEMPRE_CARTAO else None
+    sempre = obrigatorio is not None
+    if classe == "leitura":
+        return None  # leitura conhecida nunca pede cartão, nem na rotina
+    if contexto.sem_supervisao and (
+        sempre or (not externa and not pode_sem_supervisao(nome, somente_leitura=somente_leitura))
+    ):
+        return SEM_SUPERVISAO
     if nome == "computador_agir":
         from app.computador.teclado_local import marcar
 
         marcar(False)  # vale só para esta chamada; quem dispensa o juiz marca de novo abaixo
     politica = politica_da_ferramenta(nome, somente_leitura=somente_leitura)
     if politica is Politica.LIVRE:
-        if obrigatorio is None:
+        if not externa:
             return None
-        politica = Politica.REVISOR  # ``readOnlyHint`` ou nome não liberam a consequência
+        politica = Politica.REVISOR  # o ``readOnlyHint`` não libera escrita nem consequência
 
     proposta = await _preparar_acao(nome, argumentos, contexto)
     acao = acao_do_cartao(nome, proposta, contexto, chamada_id)
     resumo = rotulo_do_passo(nome, argumentos)
-    if externa and obrigatorio is None:
-        from app.revisor.contaminacao import modo_efetivo
-        from app.revisor.decisoes import bloqueio_absoluto
-
-        # Sem consequência no conector: Automático, Acesso total e rotina fazem direto (fica no
-        # ``registro_acoes``); Perguntar abre o cartão com "Sempre permitir", como antes.
-        faz_direto = contexto.sem_supervisao or (
-            modo_efetivo(await modo_de_permissao(contexto), contexto) != "perguntar"
-        )
-        if faz_direto and bloqueio_absoluto(proposta.model_dump(mode="json")) is None:
-            await _registrar(contexto, proposta, resumo, None)
-            return None
     existente = await _cartao_existente(contexto, acao)
     if existente is None and chamada_legada and cartoes_retomados:
         anterior = await _cartao_existente(contexto, {**acao, "chamada_id": chamada_legada})
@@ -421,37 +426,28 @@ async def conferir_acao(
         dano = texto_do_custo(argumentos)
     quem_recebe: str | None = None
 
+    async def juiz() -> Any:
+        return await avaliar_acao(
+            lambda s, p: chamar_modelo_revisor(contexto, s, p),
+            proposta,
+            await _pedidos_do_usuario(contexto),
+        )
+
     if existente is None:
-        from app.revisor.contaminacao import modo_efetivo
-
         bruta = proposta.model_dump(mode="json")  # com o texto digitado (o cartão não tem)
+        bloqueada = bloqueio_absoluto(bruta) is not None
+        if contexto.sem_supervisao and bloqueada:
+            return SEM_SUPERVISAO  # na rotina não há quem decida o cartão: recusa com aviso
         # Conteúdo de fora lido neste turno: o "total" vale como "automático" (prompt injection).
-        modo = modo_efetivo(await modo_de_permissao(contexto), contexto)
-        if modo != "perguntar":
-            from app.revisor.decisoes import aprova_sozinho
-
-            com_login = (
-                await perfil_do_bot_tem_login(contexto) if nome.startswith("navegador_") else True
-            )
-            if aprova_sozinho(
-                modo, bruta, sem_supervisao=contexto.sem_supervisao, perfil_tem_login=com_login
-            ):
+        modo = "perguntar"
+        if not contexto.sem_supervisao:
+            modo = modo_efetivo(await modo_de_permissao(contexto), contexto)
+        consultar_juiz = True
+        if externa and not sempre and not bloqueada:
+            if modo == "total":
                 await anunciar_aprovacao_automatica(contexto, nome, modo, resumo, proposta)
                 return None
-        from app.revisor.decisoes import bloqueio_absoluto
-
-        # Nem regras anteriores nem o juiz podem liberar um bloqueio permanente sozinhos.
-        bloqueada = bloqueio_absoluto(bruta) is not None
-        if politica is Politica.REVISOR and not bloqueada:
-            from app.computador.teclado_local import dispensa_juiz, marcar
-
-            if not sempre and dispensa_juiz(nome, argumentos):
-                # Vela-12: teclado de edição no PC do usuário; a ponte só aceita editores locais
-                # nesta chamada (``app/computador/teclado_local.py``)
-                marcar(True)
-                await _registrar(contexto, proposta, resumo, None)
-                return None
-            if not sempre:
+            if modo == "perguntar" and not contexto.sem_supervisao:
                 async with abrir_sessao() as sessao:
                     liberada = await regra_permite(
                         sessao, contexto.usuario_id, contexto.agente_id, proposta
@@ -459,24 +455,65 @@ async def conferir_acao(
                 if liberada:
                     await _registrar(contexto, proposta, resumo, None)
                     return None
-            # Perguntar, escrita sem consequência no conector: o cartão abre (a regra "sempre
-            # permitir" acima é o que dispensa); o juiz não é consultado nem libera.
-            if not (externa and obrigatorio is None):
-                # Com consequência o juiz ainda roda: diz quem recebe e o risco para o cartão, e o
-                # PERMITIR dele não libera nada.
-                veredito = await avaliar_acao(
-                    lambda s, p: chamar_modelo_revisor(contexto, s, p),
-                    proposta,
-                    await _pedidos_do_usuario(contexto),
+                # Perguntar: a escrita abre o cartão com "Sempre permitir", sem juiz; o nome
+                # incerto vai ao juiz como no Automático
+                consultar_juiz = classe == "incerto"
+            if consultar_juiz:
+                veredito = await juiz()
+                if veredito.decisao is DecisaoRevisor.PERMITIR:
+                    if contexto.sem_supervisao or modo == "perguntar":
+                        await _registrar(contexto, proposta, resumo, None)
+                    else:
+                        await anunciar_aprovacao_automatica(contexto, nome, modo, resumo, proposta)
+                    return None
+                if contexto.sem_supervisao:
+                    return SEM_SUPERVISAO  # consequência disfarçada na rotina: recusa com aviso
+                # BLOQUEAR, prazo ou erro: consequência disfarçada; cartão sem "Sempre permitir"
+                acao = {**acao, MARCA_CONSEQUENCIA_DO_JUIZ: True}
+                avaliacao = {"modelo_revisor": True, **veredito.model_dump(mode="json")}
+                dano = veredito.motivo or dano
+                quem_recebe = veredito.quem_recebe
+        else:
+            if modo != "perguntar" and not externa:
+                from app.revisor.decisoes import aprova_sozinho
+
+                com_login = (
+                    await perfil_do_bot_tem_login(contexto)
+                    if nome.startswith("navegador_")
+                    else True
                 )
-                if veredito.decisao is DecisaoRevisor.PERMITIR and obrigatorio is None:
+                if aprova_sozinho(
+                    modo, bruta, sem_supervisao=contexto.sem_supervisao, perfil_tem_login=com_login
+                ):
+                    await anunciar_aprovacao_automatica(contexto, nome, modo, resumo, proposta)
+                    return None
+            # Nem regras anteriores nem o juiz podem liberar um bloqueio permanente sozinhos.
+            if politica is Politica.REVISOR and not bloqueada:
+                from app.computador.teclado_local import dispensa_juiz, marcar
+
+                if not sempre and dispensa_juiz(nome, argumentos):
+                    # Vela-12: teclado de edição no PC do usuário; a ponte só aceita editores
+                    # locais nesta chamada (``app/computador/teclado_local.py``)
+                    marcar(True)
+                    await _registrar(contexto, proposta, resumo, None)
+                    return None
+                if not sempre:
+                    async with abrir_sessao() as sessao:
+                        liberada = await regra_permite(
+                            sessao, contexto.usuario_id, contexto.agente_id, proposta
+                        )
+                    if liberada:
+                        await _registrar(contexto, proposta, resumo, None)
+                        return None
+                # Com consequência o juiz ainda roda: diz quem recebe e o risco para o cartão,
+                # e o PERMITIR dele não libera nada.
+                veredito = await juiz()
+                if veredito.decisao is DecisaoRevisor.PERMITIR and not sempre:
                     await _registrar(contexto, proposta, resumo, None)
                     return None
                 avaliacao = {"modelo_revisor": True, **veredito.model_dump(mode="json")}
                 if veredito.decisao is DecisaoRevisor.PERMITIR:
-                    # só chega aqui com cartão obrigatório: o motivo do juiz é o aval, não o risco
-                    from app.revisor.decisoes import DANO_DO_CARTAO_OBRIGATORIO
-
+                    # só chega aqui com consequência: o motivo do juiz é o aval, não o risco
                     dano = DANO_DO_CARTAO_OBRIGATORIO[str(obrigatorio)]
                     avaliacao["motivo_do_juiz"] = avaliacao.get("motivo")
                     avaliacao["motivo"] = dano
@@ -485,6 +522,10 @@ async def conferir_acao(
                 quem_recebe = veredito.quem_recebe
         if obrigatorio is not None:
             avaliacao["cartao_obrigatorio"] = obrigatorio
+        elif acao.get(MARCA_CONSEQUENCIA_DO_JUIZ):
+            avaliacao["cartao_obrigatorio"] = "juiz"
+        if contexto.sem_supervisao:
+            return SEM_SUPERVISAO  # nenhum cartão órfão na rotina
         aprovacao_id = await _abrir_cartao(contexto, acao, avaliacao, resumo, dano, quem_recebe)
         status = StatusAprovacao.PENDENTE
     else:
