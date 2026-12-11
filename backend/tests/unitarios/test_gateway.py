@@ -1,0 +1,92 @@
+"""Contrato comum antes da montagem do agente."""
+
+import asyncio
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from langgraph.errors import GraphInterrupt
+from pydantic import BaseModel
+
+from app import gateway
+from app.ferramentas.base import ErroFerramenta
+from app.ferramentas.registro import ESQUEMAS, esquemas_das_proximas_fases
+from app.gateway.catalogo import EntradaFerramenta
+from app.gateway.metadados import METADADOS
+from app.gateway.tipos import CartaoProprio, MetaFerramenta
+from app.revisor import execucao as revisor
+from app.revisor.politica import Politica
+
+
+class Argumentos(BaseModel):
+    texto: str
+
+
+@pytest.fixture
+def contexto():
+    return gateway.ContextoFerramenta(uuid4(), uuid4(), uuid4())
+
+
+def test_metadados_cobrem_esquemas_nativos():
+    assert (ESQUEMAS | esquemas_das_proximas_fases()).keys() <= METADADOS.keys()
+
+
+async def test_ferramenta_desconhecida_negada(contexto):
+    resultado = await gateway.executar("qualquer_coisa", {}, contexto)
+    assert resultado.status == "negado"
+    assert resultado.erro.codigo == "ferramenta_desconhecida"
+
+
+@pytest.mark.parametrize("politica", [None, Politica.REVISOR])
+async def test_politica_indisponivel_nega(contexto, monkeypatch, politica):
+    rodar = AsyncMock()
+    revisar = AsyncMock(side_effect=OSError)
+    monkeypatch.setattr(revisor, "conferir_acao", revisar)
+    entrada = EntradaFerramenta("efeito", Argumentos, rodar, MetaFerramenta(politica))
+    resultado = await gateway.executar(
+        entrada.nome, {"texto": "envio"}, contexto, catalogo={entrada.nome: entrada}
+    )
+    assert resultado.status == "negado"
+    assert resultado.erro.codigo == "politica_indisponivel"
+    assert revisar.await_count == int(politica is not None)
+    rodar.assert_not_awaited()
+
+
+async def test_schema_antes_da_politica(contexto, monkeypatch):
+    rodar, revisar = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(revisor, "conferir_acao", revisar)
+    entrada = EntradaFerramenta("efeito", Argumentos, rodar, MetaFerramenta(Politica.REVISOR))
+    resultado = await gateway.executar(
+        entrada.nome, {"texto": 1}, contexto, catalogo={entrada.nome: entrada}
+    )
+    assert resultado.status == "erro"
+    revisar.assert_not_awaited()
+    rodar.assert_not_awaited()
+
+
+@pytest.mark.parametrize("erro", [GraphInterrupt, asyncio.CancelledError])
+async def test_interrupcao_do_grafo_e_cancelamento_sobem(contexto, erro):
+    entrada = EntradaFerramenta(
+        "propor_grupo",
+        Argumentos,
+        AsyncMock(side_effect=erro),
+        MetaFerramenta(Politica.LIVRE, CartaoProprio.SUBSTITUI),
+    )
+    with pytest.raises(erro):
+        await gateway.executar(
+            entrada.nome, {"texto": "grupo"}, contexto, catalogo={entrada.nome: entrada}
+        )
+
+
+async def test_erro_da_ferramenta_e_normalizado(contexto):
+    entrada = EntradaFerramenta(
+        "propor_grupo",
+        Argumentos,
+        AsyncMock(side_effect=ErroFerramenta("Falha esperada.")),
+        MetaFerramenta(Politica.LIVRE, CartaoProprio.SUBSTITUI),
+    )
+    resultado = await gateway.executar(
+        entrada.nome, {"texto": "grupo"}, contexto, catalogo={entrada.nome: entrada}
+    )
+    assert resultado.status == "erro"
+    assert resultado.erro.mensagem == "Falha esperada."
