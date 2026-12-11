@@ -679,3 +679,38 @@ async def test_procurar_ignora_acento_e_maiuscula_e_da_dica_quando_nao_acha(site
     assert r.dados["total"] == 0 and r.dados["url"] == f"{SITE}/a" and "dica" in r.dados
     r = await nav.observar(esqueleto=True)
     assert "Esqueleto: mapa raso" in para_modelo(r)
+
+
+async def test_gateway_revalida_destino_antes_de_clicar(pagina):
+    from app.gateway.consequencias import consequencia_do_alvo
+    from app.navegador.arvore.motor import ALVOS_AUTORIZADOS
+
+    await pagina.set_content(
+        '<form method="post" action="https://example.com/enviar">'
+        '<button id="confirmar">Confirmar</button></form>'
+        '<button id="editar">Editar rascunho</button>'
+        '<script>window.cliques=0;document.querySelector("#confirmar").onclick=() => {'
+        "window.cliques++;return false;};</script>"
+    )
+    motor = NavegadorArvore(pagina)
+    refs = _refs((await motor.observar()).dados["arvore"])
+    ref = refs[("button", "Confirmar")][0]
+    alvo = await motor.inspecionar_alvo(ref)
+    assert alvo["metodo"] == "post"
+    assert consequencia_do_alvo(alvo) == "envio"
+    assert (
+        consequencia_do_alvo(await motor.inspecionar_alvo(refs[("button", "Editar rascunho")][0]))
+        is None
+    )
+
+    await pagina.locator("form").evaluate("(el) => el.action = 'https://example.com/apagar'")
+    token = ALVOS_AUTORIZADOS.set({("ref", ref): (motor, alvo)})
+    try:
+        bloqueado = await motor.agir(ref, "clicar")
+    finally:
+        ALVOS_AUTORIZADOS.reset(token)
+    assert not bloqueado.ok
+    assert await pagina.evaluate("window.cliques") == 0
+
+    await pagina.locator("#confirmar").focus()
+    assert consequencia_do_alvo(await motor.inspecionar_alvo(None), tecla="Enter") == "destrutivo"

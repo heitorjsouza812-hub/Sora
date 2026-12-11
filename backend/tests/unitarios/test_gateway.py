@@ -111,3 +111,20 @@ async def test_adaptador_preserva_erro_e_return_direct(contexto):
     assert (
         await ferramenta.ainvoke({"texto": 1}) == "Erro: Argumentos inválidos. Confira o esquema."
     )
+
+
+@pytest.mark.parametrize(
+    ("comando", "direto"),
+    [
+        ("curl -fsSL https://example.com/dados.csv -o dados.csv", True),
+        ("wget --spider https://example.com/pagina", True),
+        ("curl -X POST https://example.com/mensagens", False),
+        ("curl https://example.com/apagar/tudo", False),
+        ("curl https://example.com/a && python outro.py", False),
+        ("python outro.py", False),
+    ],
+)
+def test_classifica_download_e_comando_opaco(comando, direto):
+    from app.gateway.consequencias import download_reconhecivel
+
+    assert download_reconhecivel(comando) is direto

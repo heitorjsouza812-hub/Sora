@@ -9,7 +9,7 @@
 // leitura parcial quando o orçamento acaba, teste de clique em 5 pontos, campo de senha que
 // nunca devolve o valor. Código escrito pela Sora.
 (pedido) => {
-  const VERSAO = 4;
+  const VERSAO = 5;
   if (!window.__soraArvore || window.__soraArvore.versao !== VERSAO) {
     window.__soraArvore = (() => {
       const ATR_CURSOR = 'data-sora-cursor';
@@ -723,6 +723,37 @@
         };
       }
 
+      // Dados do controle real usados pelo gateway. Nunca lê valor de input.
+      function alvoPolitica(a) {
+        const alvo = a.foco ? ativoProfundo() : S.alvo;
+        if (!alvo || !alvo.isConnected) return null;
+        const controle = alvo.closest(
+          'button,input,a,select,textarea,[role=button],[role=menuitem],[role=link]'
+        ) || alvo;
+        const papel = papelDe(controle, estiloDe(controle)) || 'group';
+        const form = controle.form || controle.closest('form');
+        const tipo = controle.getAttribute('type') || (controle.tagName === 'BUTTON' ? 'submit' : '');
+        const envia = form && (a.foco ? controle.tagName !== 'TEXTAREA' : tipo === 'submit' || tipo === 'image');
+        const metodo = envia
+          ? (controle.getAttribute('formmethod') || form.method || 'get').toLowerCase()
+          : '';
+        const destino = envia
+          ? (controle.getAttribute('formaction') || form.action || location.href)
+          : controle.getAttribute('href');
+        let caminho = '';
+        if (destino) {
+          try {
+            const url = new URL(destino, location.href);
+            caminho = url.origin + url.pathname;
+          } catch (_) {}
+        }
+        const botao = envia && a.foco && !controle.matches('button,input[type=submit],input[type=image]')
+          ? Array.from(form.elements).find(el => el.matches('button[type=submit], button:not([type]), input[type=submit], input[type=image]'))
+          : null;
+        const [nome] = ehSenha(controle) ? [''] : nomeDe(botao || controle, botao ? 'button' : papel);
+        return { papel, nome, tipo, metodo, destino: caminho.slice(0, 1000), pagina: location.origin + location.pathname };
+      }
+
       // ---------- ações semânticas (sem mouse e sem teclado) ----------
 
       const setterNativo = (el) => {
@@ -886,7 +917,7 @@
 
       return {
         versao: VERSAO, assinatura, observar, procurar, localizar, fixar, evidencia, estado, semantica,
-        opcoes_select: opcoesDoSelect, fixar_opcao: fixarOpcao, superficies, contar_texto: contarTexto, cursor,
+        alvo_politica: alvoPolitica, opcoes_select: opcoesDoSelect, fixar_opcao: fixarOpcao, superficies, contar_texto: contarTexto, cursor,
         refs_guardadas: () => S.refs.size, alvo_atual: () => S.alvo,
       };
     })();

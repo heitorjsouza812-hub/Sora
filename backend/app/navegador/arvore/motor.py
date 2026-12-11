@@ -28,6 +28,7 @@ import time
 import unicodedata
 from collections import deque
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -112,6 +113,19 @@ EXIGENCIAS: dict[str, Exigencia] = {
     "rolar_ate": Exigencia(None, habilitado=False),
     "arrastar": Exigencia(None, ponteiro=True, so_fisica=True),
 }
+CLIQUES_COM_ALVO = frozenset({"clicar", "clique_duplo", "clique_direito"})
+ALVOS_AUTORIZADOS: ContextVar[dict[tuple[str, str], tuple[Any, dict[str, Any]]] | None] = (
+    ContextVar("alvos_autorizados", default=None)
+)
+
+
+def tecla_ativa_controle(tecla: str) -> bool:
+    partes = normalizar_tecla(tecla).split("+")
+    return partes[-1].casefold() in {"enter", "space", "delete", "backspace"} and (
+        len(partes) == 1 or partes[-1].casefold() in {"enter", "space"}
+    )
+
+
 COM_TEXTO = frozenset({"digitar", "definir_valor"})
 PAPEIS_DE_CONTEUDO = frozenset({"textbox", "combobox", "listbox", "spinbutton", "slider"})
 PROPRIEDADES_LEITURA = frozenset({"texto", "valor", "titulo", "limites", "papel", "estados"})
@@ -741,6 +755,49 @@ class NavegadorArvore:
 
         return await self._executar("elemento", {"ref": ref, "propriedade": propriedade}, corpo)
 
+    async def _alvo_da_politica(self, *, foco: bool) -> dict[str, Any]:
+        quadro_anterior = self._quadro
+        try:
+            if foco:
+                quadro = self._pagina.main_frame
+                while True:
+                    focado = None
+                    for filho in quadro.child_frames:
+                        if await filho.evaluate("document.hasFocus()"):
+                            focado = filho
+                            break
+                    if focado is None:
+                        break
+                    quadro = focado
+                self._quadro = quadro
+            dados = await self._js("alvo_politica", {"foco": foco})
+            if dados is None:
+                raise ErroNavegador(Codigo.REF_VELHA, "O alvo mudou. Observe a página de novo.")
+            return dados
+        finally:
+            self._quadro = quadro_anterior
+
+    async def inspecionar_alvo(self, ref: str | None) -> dict[str, Any]:
+        """Lê o controle real da página antes de autorizar uma ação."""
+        async with self._trava:
+            quadro_anterior = self._quadro
+            try:
+                if ref is not None:
+                    await self._resolver(ref)
+                return await self._alvo_da_politica(foco=ref is None)
+            finally:
+                self._quadro = quadro_anterior
+
+    async def _revalidar_alvo(self, chave: tuple[str, str], *, foco: bool = False) -> None:
+        alvos = ALVOS_AUTORIZADOS.get()
+        if alvos is None:
+            return  # chamadas internas do motor, como a senha segura
+        esperado = alvos.get(chave)
+        if esperado is None or esperado != (self, await self._alvo_da_politica(foco=foco)):
+            raise ErroNavegador(
+                Codigo.REF_VELHA, "O alvo mudou antes da ação. Observe a página de novo."
+            )
+
     # ---------- agir ----------
 
     async def agir(
@@ -908,13 +965,15 @@ class NavegadorArvore:
 
     async def _clicar(
         self, ponto: tuple[int, int] | None, passos: list[Passo], *, botao: str = "left",
-        vezes: int = 1,
+        vezes: int = 1, ref: str | None = None,
     ) -> None:  # fmt: skip
         """Cadeia do clique: ponteiro no ponto conferido; sem ponto, ``click()`` do DOM."""
         if self.politica is Politica.FISICA and ponto is not None:
             await self._mostrar_cursor(ponto, clique=True)
             passos.append(Passo("ponteiro", "tentado", "fisico"))
             x, y = await self._no_topo(ponto)
+            if ref is not None:
+                await self._revalidar_alvo(("ref", ref))
             await self._pagina.mouse.click(x, y, button=botao, click_count=vezes)
             passos[-1].resultado = "sucesso"
             return
@@ -927,6 +986,8 @@ class NavegadorArvore:
         if self.politica is Politica.FISICA:
             passos.append(Passo("ponteiro", "pulado", "fisico"))
         passos.append(Passo("click_dom", "tentado", "semantico"))
+        if ref is not None:
+            await self._revalidar_alvo(("ref", ref))
         resposta = await self._js("semantica", {"tipo": "clicar"})
         if not resposta.get("feito"):
             raise ErroNavegador(Codigo.REF_VELHA, "O elemento sumiu antes do clique.")
@@ -967,12 +1028,12 @@ class NavegadorArvore:
         mecanismo: Literal["fisico", "semantico"] = "fisico" if fisica else "semantico"
         try:
             if acao == "clicar":
-                await self._clicar(ponto, passos)
+                await self._clicar(ponto, passos, ref=ref)
                 return _Feito(Entrega.ENTREGUE_SEM_CONFIRMAR, passos)
             if acao in {"clique_duplo", "clique_direito"}:
                 await self._clicar(
                     ponto, passos, botao="right" if acao == "clique_direito" else "left",
-                    vezes=2 if acao == "clique_duplo" else 1,
+                    vezes=2 if acao == "clique_duplo" else 1, ref=ref,
                 )  # fmt: skip
                 return _Feito(Entrega.ENTREGUE_SEM_CONFIRMAR, passos)
             if acao == "pairar":
@@ -1368,6 +1429,8 @@ class NavegadorArvore:
                 url_antes = self._pagina.url
                 dialogos_antes = self._dialogos_vistos
                 navegacoes_antes = (self._navegacoes, self._navegacoes_falhas)
+                if tecla_ativa_controle(combinacao):
+                    await self._revalidar_alvo(("tecla", combinacao), foco=True)
                 try:
                     await self._pagina.keyboard.press(combinacao)
                 except Exception as erro:
