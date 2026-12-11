@@ -90,3 +90,24 @@ async def test_erro_da_ferramenta_e_normalizado(contexto):
     )
     assert resultado.status == "erro"
     assert resultado.erro.mensagem == "Falha esperada."
+
+
+async def test_adaptador_preserva_erro_e_return_direct(contexto):
+    from app.ferramentas.registro import FERRAMENTAS_QUE_ENCERRAM
+    from app.gateway.catalogo import entrada_nativa
+    from app.gateway.ferramenta_langchain import montar_ferramenta
+
+    for nome in FERRAMENTAS_QUE_ENCERRAM:
+        assert montar_ferramenta(entrada_nativa(nome), contexto).return_direct
+
+    entrada = EntradaFerramenta(
+        "propor_grupo",
+        Argumentos,
+        AsyncMock(side_effect=ErroFerramenta("Falha esperada.")),
+        MetaFerramenta(Politica.LIVRE, CartaoProprio.SUBSTITUI),
+    )
+    ferramenta = montar_ferramenta(entrada, contexto)
+    assert await ferramenta.ainvoke({"texto": "grupo"}) == "Erro: Falha esperada."
+    assert (
+        await ferramenta.ainvoke({"texto": 1}) == "Erro: Argumentos inválidos. Confira o esquema."
+    )
