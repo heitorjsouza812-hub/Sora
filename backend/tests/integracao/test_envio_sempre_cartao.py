@@ -238,13 +238,30 @@ async def test_envio_com_juiz_permitir_abre_cartao_e_so_envia_depois_do_sim(
     assert len(enviados) == 1
 
 
+async def _uma_chamada(
+    contexto: Any, nome: str, somente_leitura: bool | None, thread: str
+) -> tuple[bool, int]:
+    """Um turno de verdade (agente + ``MiddlewareRevisor``) em que o bot chama ``nome`` uma vez.
+
+    Devolve (pausou no cartão?, quantas vezes a ferramenta rodou)."""
+    efeitos: list[dict[str, Any]] = []
+    agente = _agente(
+        [_ferramenta(nome, efeitos, somente_leitura=somente_leitura)],
+        contexto,
+        _chamada(nome, id="1"),
+        AIMessage("Fim."),
+    )
+    final = await agente.ainvoke(
+        {"messages": [("user", PEDIDO)]}, {"configurable": {"thread_id": thread}}
+    )
+    return bool(final.get("__interrupt__")), len(efeitos)
+
+
 async def test_regra_sempre_permitir_antiga_nao_libera_envio(
     ambiente_fase_b: tuple[httpx.AsyncClient, async_sessionmaker, object],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Uma regra gravada antes desta política (o servidor não a oferece mais) não dispensa."""
-    from app.revisor import execucao
-
     cliente, fabrica, _ = ambiente_fase_b
     email = "envio-regra@exemplo.com"
     await entrar(cliente, fabrica, email)
@@ -255,20 +272,74 @@ async def test_regra_sempre_permitir_antiga_nao_libera_envio(
         await sessao.commit()
     _juiz_que_permite(monkeypatch)
     contexto = _contexto(usuario, agente_id, conversa, "perguntar")
-
-    class Pausou(Exception):
-        pass
-
-    def interrupt(valor: Any) -> Any:
-        raise Pausou(valor)
-
-    monkeypatch.setattr(execucao, "interrupt", interrupt)  # fora de um grafo: só a pausa
     for nome in (ENVIO, DESTRUTIVA):
-        with pytest.raises(Pausou):
-            await execucao.conferir_acao(nome, {"id": "1"}, contexto, chamada_id=str(uuid4()))
+        pausou, rodou = await _uma_chamada(contexto, nome, None, f"{conversa}-{nome}")
+        assert pausou and rodou == 0, nome
     cartoes = await _cartoes(fabrica, agente_id)
     assert sorted(c.acao["ferramenta"] for c in cartoes) == sorted([ENVIO, DESTRUTIVA])
     assert all(c.status == StatusAprovacao.PENDENTE for c in cartoes)
+    assert await _registros(fabrica, agente_id) == []
+
+
+# ---------------------------------------------------------------- matriz do revisor
+
+OBRIGATORIAS: list[tuple[str, bool | None]] = [
+    ("create_issue", None),
+    ("create_status", None),
+    ("archive_channel", None),
+    ("send__email", None),
+    ("delete__file", None),
+    ("mcp__x__send__email", None),
+    (ENVIO, None),
+    ("mcp__notion__create_page", None),
+    ("mcp__gmail__send_email", True),  # readOnlyHint não libera envio
+    ("mcp__drive__delete_file", True),  # nem destrutiva
+]
+SEM_CARTAO: list[tuple[str, bool | None]] = [
+    ("buscar_web", None),
+    ("ler_pagina", None),
+    ("navegador_observar", None),
+    ("computador_observar", None),
+    ("mcp__drive__list_files", None),
+    ("mcp__slack__slack_list_channels", None),
+    ("mcp__blog__get_post", True),
+    # internas da Sora: dado próprio e tráfego entre bots, não envio para fora
+    ("remover_pendencia", None),
+    ("enviar_para_agente", None),
+    ("canal_transferir", None),
+]
+
+
+@pytest.mark.parametrize("permissao", ["perguntar", "automatico", "total"])
+async def test_matriz_do_revisor_conta_linhas_em_aprovacoes(
+    ambiente_fase_b: tuple[httpx.AsyncClient, async_sessionmaker, object],
+    monkeypatch: pytest.MonkeyPatch,
+    permissao: str,
+) -> None:
+    """Cada obrigatória: 1 linha nova em ``aprovacoes``, turno pausado, nada rodou. Cada leitura
+    ou interna: 0 linhas, turno até o fim, rodou 1 vez e o juiz nem foi consultado."""
+    cliente, fabrica, _ = ambiente_fase_b
+    email = f"matriz-{permissao}@exemplo.com"
+    await entrar(cliente, fabrica, email)
+    usuario, agente_id, conversa = await _bot_e_conversa(fabrica, email)
+    prompts_do_juiz = _juiz_que_permite(monkeypatch)
+    contexto = _contexto(usuario, agente_id, conversa, permissao)
+
+    for nome, somente_leitura in SEM_CARTAO:
+        antes = len(await _cartoes(fabrica, agente_id))
+        pausou, rodou = await _uma_chamada(contexto, nome, somente_leitura, f"{conversa}-{nome}")
+        assert (pausou, rodou) == (False, 1), nome
+        assert len(await _cartoes(fabrica, agente_id)) == antes, nome
+    assert prompts_do_juiz == []
+
+    for nome, somente_leitura in OBRIGATORIAS:
+        antes = {c.id for c in await _cartoes(fabrica, agente_id)}
+        pausou, rodou = await _uma_chamada(contexto, nome, somente_leitura, f"{conversa}-{nome}")
+        assert (pausou, rodou) == (True, 0), nome
+        [novo] = [c for c in await _cartoes(fabrica, agente_id) if c.id not in antes]
+        assert novo.acao["ferramenta"] == nome
+        assert novo.avaliacao["cartao_obrigatorio"] in {"envio", "destrutivo", "externo"}
+    # nenhuma aprovação automática, nem pelo juiz nem pelo modo
     assert await _registros(fabrica, agente_id) == []
 
 

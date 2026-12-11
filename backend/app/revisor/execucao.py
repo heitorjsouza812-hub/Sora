@@ -351,11 +351,21 @@ async def conferir_acao(
     """``None`` = pode rodar. Texto = resultado que volta ao modelo no lugar da ferramenta."""
     from app.ferramentas.rotulos import rotulo_do_passo
     from app.revisor.acoes import regra_permite
+    from app.revisor.decisoes import cartao_obrigatorio
     from app.revisor.juiz import avaliar_acao
 
     if cuida_do_proprio_cartao(nome):
         return None
-    if contexto.sem_supervisao and not pode_sem_supervisao(nome, somente_leitura=somente_leitura):
+    # Envio para fora, ação destrutiva e efeito em ferramenta externa: o cartão abre sempre
+    # (decisão de 2026-11-28). Avaliado ANTES de qualquer atalho: nem a lista LIVRE, nem a
+    # anotação de leitura do MCP, nem o modo, nem uma regra "sempre permitir", nem o juiz
+    # dispensam; o juiz só endurece.
+    obrigatorio = cartao_obrigatorio(
+        {"ferramenta": nome, "argumentos": argumentos}, somente_leitura=somente_leitura
+    )
+    if contexto.sem_supervisao and (
+        obrigatorio is not None or not pode_sem_supervisao(nome, somente_leitura=somente_leitura)
+    ):
         return SEM_SUPERVISAO
     if nome == "computador_agir":
         from app.computador.teclado_local import marcar
@@ -363,7 +373,9 @@ async def conferir_acao(
         marcar(False)  # vale só para esta chamada; quem dispensa o juiz marca de novo abaixo
     politica = politica_da_ferramenta(nome, somente_leitura=somente_leitura)
     if politica is Politica.LIVRE:
-        return None
+        if obrigatorio is None:
+            return None
+        politica = Politica.REVISOR  # ``readOnlyHint`` ou nome não liberam o obrigatório
 
     proposta = await _preparar_acao(nome, argumentos, contexto)
     acao = acao_do_cartao(nome, proposta, contexto, chamada_id)
@@ -387,12 +399,8 @@ async def conferir_acao(
 
     if existente is None:
         from app.revisor.contaminacao import modo_efetivo
-        from app.revisor.decisoes import cartao_obrigatorio
 
         bruta = proposta.model_dump(mode="json")  # com o texto digitado (o cartão não tem)
-        # Envio para fora e ação destrutiva: o cartão abre sempre (decisão de 2026-11-28). Nem o
-        # modo, nem uma regra "sempre permitir", nem o juiz dispensam; o juiz só endurece.
-        obrigatorio = cartao_obrigatorio(bruta)
         # Conteúdo de fora lido neste turno: o "total" vale como "automático" (prompt injection).
         modo = modo_efetivo(await modo_de_permissao(contexto), contexto)
         if modo != "perguntar":

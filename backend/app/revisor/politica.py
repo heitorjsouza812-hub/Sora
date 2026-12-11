@@ -50,6 +50,8 @@ LIVRES: frozenset[str] = frozenset(
         # fase 2
         "buscar_memoria",
         "lembrar",
+        # mensagem para outro bot do próprio usuário: tráfego interno, não envio para fora
+        # (``decisoes.cartao_obrigatorio`` não vale para ferramenta interna; revisão do PR #19)
         "enviar_para_agente",
         "buscar_historico",
         "ler_historico",
@@ -61,6 +63,8 @@ LIVRES: frozenset[str] = frozenset(
         "listar_pendencias",
         "atualizar_pendencia",
         "concluir_pendencia",
+        # apagar uma pendência é dado interno do próprio usuário, não efeito fora da Sora: sem
+        # cartão, de propósito (revisão do PR #19; ``test_interna_da_sora_segue_sem_cartao``)
         "remover_pendencia",
         "ler_habilidade",
         "gerar_grafico",
@@ -86,6 +90,7 @@ LIVRES: frozenset[str] = frozenset(
         # só manda o pedido a um grupo do próprio usuário. Cuida do próprio cartão
         # (``CUIDAM_DO_PROPRIO_CARTAO`` em ``app/revisor/execucao.py``)
         "propor_grupo",
+        # canais de equipe: conversa entre os bots do usuário, dentro da Sora (sem cartão)
         "canal_historico",
         "canal_delegar",
         "canal_transferir",

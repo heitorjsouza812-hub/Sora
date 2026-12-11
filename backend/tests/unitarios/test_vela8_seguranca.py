@@ -89,9 +89,12 @@ def test_sempre_fica_preso_ao_programa_ao_alvo_ou_a_ferramenta_exata() -> None:
     assert condicao_da_regra(programa) == {"programa": "notepad.exe"}
     virtual = {"ferramenta": "computador_agir", "argumentos": {"acoes": []}}  # alvo padrão
     assert condicao_da_regra(virtual) == {"alvo": "virtual"}  # nunca {} (Cerca M3)
+    assert all(aceita_sempre(a, bot) for a in (programa, virtual))
+    # Escrita em conector abre o cartão sempre (PR #19, falha fechada até a classificação do
+    # usuário no PR 5): "Sempre permitir" seria um botão sem efeito, então não é oferecido.
     conector = {"ferramenta": "mcp__notion__criar_pagina", "condicao": {}}
-    assert condicao_da_regra(conector) == {}  # ferramenta exata do conector
-    assert all(aceita_sempre(a, bot) for a in (programa, virtual, conector))
+    assert condicao_da_regra(conector) is None
+    assert not aceita_sempre(conector, bot)
     # sem bot no cartão a regra valeria para todos os bots
     assert not aceita_sempre(programa, None)
 

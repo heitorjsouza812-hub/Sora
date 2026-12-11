@@ -269,7 +269,6 @@ RISCO_BAIXO = {
 }
 RISCO_NAO_BAIXO = {
     "comando": _acao("executar_comando", comando="rm -rf /tmp/x"),
-    "conector que escreve": _acao("mcp__notion__create_page", titulo="x"),
     "computador virtual abrindo programa": _acao(
         "computador_agir", alvo="virtual", acoes=[{"tipo": "abrir", "programa": "navegador"}]
     ),
@@ -299,11 +298,18 @@ def test_automatico_pergunta_o_resto_e_total_aprova(caso: str) -> None:
     assert aprova_sozinho("total", acao), caso
 
 
-def test_nem_o_total_aprova_e_mail() -> None:
-    """Desde 2026-11-28 todo envio abre o cartão, também no "Acesso total" (o e-mail saiu de
-    ``RISCO_NAO_BAIXO``, onde o total aprovava). Casos completos em
-    ``test_envio_sempre_cartao.py``."""
-    acao = _acao("mcp__gmail__send_email", para="a@b.com")
+@pytest.mark.parametrize(
+    "acao",
+    [
+        _acao("mcp__gmail__send_email", para="a@b.com"),
+        _acao("mcp__notion__create_page", titulo="x"),
+    ],
+)
+def test_nem_o_total_aprova_envio_nem_escrita_em_conector(acao: dict[str, Any]) -> None:
+    """Desde 2026-11-28 todo envio abre o cartão, também no "Acesso total"; e, desde a revisão
+    do PR #19, toda escrita em conector também (falha fechada até a classificação do usuário,
+    PR 5). O e-mail e o "conector que escreve" saíram de ``RISCO_NAO_BAIXO``, onde o total
+    aprovava. Casos completos em ``test_envio_sempre_cartao.py``."""
     for modo in MODOS:
         assert not aprova_sozinho(modo, acao), modo
 

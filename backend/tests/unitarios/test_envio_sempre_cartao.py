@@ -38,9 +38,12 @@ ENVIOS = {
     "mensagem no Slack": _acao("mcp__slack__slack_post_message", canal="#geral", texto="oi"),
     "nome em camelCase": _acao("mcp__mail__sendEmail", to="a@b.com"),
     "API no estilo chat.postMessage": _acao("mcp__slack__chat.postMessage", text="oi"),
+    "nome com __ (sem prefixo)": _acao("send__email", to="a@b.com"),
+    "nome com __ (MCP)": _acao("mcp__x__send__email", to="a@b.com"),
     "responder": _acao("mcp__gmail__reply_to_thread", texto="ok"),
     "encaminhar": _acao("mcp__gmail__forward_message", para="c@d.com"),
     "publicar": _acao("mcp__blog__publish_post", titulo="x"),
+    "comentar": _acao("mcp__github__comment_on_issue", texto="x"),
     "compartilhar": _acao("mcp__drive__share_file", email="x@y.com"),
     "convidar": _acao("mcp__agenda__invite_attendee", email="x@y.com"),
     "pelo catálogo": _acao(
@@ -50,6 +53,7 @@ ENVIOS = {
 }
 DESTRUTIVAS = {
     "apagar arquivo": _acao("mcp__drive__delete_file", id="1"),
+    "nome com __": _acao("delete__file", id="1"),
     "apagar tudo (0.3)": _acao("mcp__inventario__delete_everything", alvo="tudo"),
     "remover em camelCase": _acao("mcp__notion__removeBlock", id="1"),
     "excluir contato": _acao("mcp__crm__excluir_contato", id="1"),
@@ -57,9 +61,23 @@ DESTRUTIVAS = {
     "derrubar tabela": _acao("mcp__banco__drop_table", tabela="x"),
     "esvaziar fila": _acao("mcp__fila__purge_queue", fila="x"),
     "lixeira": _acao("mcp__drive__move_to_trash", id="1"),
+    "ler e apagar": _acao("mcp__fila__list_and_delete", id="1"),
     "pelo catálogo": _acao(
         "conectores_executar_ferramenta", id="mcp__drive__delete_file", argumentos={}
     ),
+}
+EXTERNAS = {
+    # efeito em ferramenta de fora que não é envio nem destrutivo: falha fechada (revisão do
+    # Codex no PR #19); a classificação por conector do usuário (PR 5) libera o que for leitura
+    "criar issue": _acao("create_issue", titulo="x"),
+    "criar status": _acao("create_status", texto="x"),
+    "arquivar canal": _acao("archive_channel", canal="x"),
+    "criar página por MCP": _acao("mcp__notion__create_page", titulo="x"),
+    "atualizar por MCP": _acao("mcp__notion__update_page", id="1"),
+    "subir arquivo": _acao("mcp__drive__upload_file", nome="x"),
+    "pagar": _acao("mcp__banco__transfer_funds", valor=1),
+    "nome sem verbo": _acao("mcp__clima__forecast", cidade="x"),
+    "chamar_conector sem id": _acao("chamar_conector"),
 }
 SEM_CARTAO_OBRIGATORIO = {
     # leitura: nunca ganha cartão a mais (o substantivo não é o verbo)
@@ -68,17 +86,31 @@ SEM_CARTAO_OBRIGATORIO = {
     "navegador_observar": _acao("navegador_observar"),
     "computador_observar": _acao("computador_observar"),
     "MCP de leitura": _acao("mcp__drive__list_files"),
+    "MCP de leitura com o serviço no nome": _acao("mcp__slack__slack_list_channels"),
     "ler um post": _acao("mcp__blog__get_post", id="1"),
     "ler respostas": _acao("mcp__forum__get_reply", id="1"),
     "ler e-mails enviados": _acao("mcp__gmail__list_sent_messages"),
     "ler arquivos apagados": _acao("mcp__drive__list_deleted_files"),
     "camelCase de leitura": _acao("mcp__blog__getPost", id="1"),
-    # com efeito, mas nem envio nem destrutivo: o juiz e o modo continuam decidindo
-    "criar página": _acao("mcp__notion__create_page", titulo="x"),
+    "descrever": _acao("mcp__aws__describe_instances"),
+    "leitura pelo catálogo": _acao(
+        "conectores_executar_ferramenta", id="mcp__notion__search_pages", argumentos={}
+    ),
+    # internas da Sora: dado da própria Sora, não envio para fora (política de cada uma)
+    "pendência própria": _acao("remover_pendencia", id="1"),
+    "pendência pelo catálogo": _acao(
+        "conectores_executar_ferramenta", id="remover_pendencia", argumentos={}
+    ),
+    "mensagem para outro bot": _acao("enviar_para_agente", texto="oi"),
+    "canal de equipe (transferir)": _acao("canal_transferir", para="x"),
+    "canal de equipe (delegar)": _acao("canal_delegar", para="x"),
+    "esquecer memória (cartão fixo)": _acao("esquecer_memoria", id="1"),
+    # com efeito, internas e fora deste PR (gateway, PR 3): o juiz e o modo continuam decidindo
     "comando no computador isolado": _acao("executar_comando", comando="ls"),
     "computador virtual": _acao("computador_agir", alvo="virtual", acoes=[{"tipo": "clicar"}]),
     "navegador": _acao("navegador_acao", ref="@s1:e3", acao="clicar"),
 }
+OBRIGATORIAS = {**ENVIOS, **DESTRUTIVAS, **EXTERNAS}
 
 
 @pytest.mark.parametrize("caso", sorted(ENVIOS))
@@ -91,9 +123,48 @@ def test_destrutiva_e_cartao_obrigatorio(caso: str) -> None:
     assert decisoes.cartao_obrigatorio(DESTRUTIVAS[caso]) == "destrutivo", caso
 
 
+@pytest.mark.parametrize("caso", sorted(EXTERNAS))
+def test_efeito_em_ferramenta_externa_e_cartao_obrigatorio(caso: str) -> None:
+    assert decisoes.cartao_obrigatorio(EXTERNAS[caso]) == "externo", caso
+
+
 @pytest.mark.parametrize("caso", sorted(SEM_CARTAO_OBRIGATORIO))
-def test_leitura_e_efeito_comum_nao_sao_cartao_obrigatorio(caso: str) -> None:
+def test_leitura_e_interna_nao_sao_cartao_obrigatorio(caso: str) -> None:
     assert decisoes.cartao_obrigatorio(SEM_CARTAO_OBRIGATORIO[caso]) is None, caso
+
+
+@pytest.mark.parametrize("nome", ["mcp__gmail__send_email", "send__email", "delete__file"])
+def test_anotacao_de_leitura_nao_libera_envio_nem_destrutiva(nome: str) -> None:
+    """``readOnlyHint`` do servidor nunca vale para nome que diz enviar ou apagar."""
+    assert decisoes.cartao_obrigatorio(_acao(nome), somente_leitura=True) is not None
+
+
+def test_anotacao_de_leitura_so_libera_nome_sem_verbo() -> None:
+    assert decisoes.cartao_obrigatorio(_acao("mcp__clima__forecast"), somente_leitura=True) is None
+    assert decisoes.cartao_obrigatorio(_acao("mcp__x__create_item"), somente_leitura=True) == (
+        "externo"
+    )
+
+
+def test_toda_ferramenta_registrada_da_sora_e_interna() -> None:
+    """Nenhuma ferramenta da própria Sora vira cartão obrigatório por engano (cartão a mais)."""
+    from app.computador.ferramentas import ESQUEMAS as COMPUTADOR
+    from app.ferramentas import registro
+    from app.navegador.arvore.ferramentas import ESQUEMAS as ARVORE
+
+    nomes = {
+        *registro.ESQUEMAS,
+        *registro.esquemas_das_proximas_fases(),
+        *COMPUTADOR,
+        *ARVORE,
+        "consultar_cliente",
+        "consultar_conhecimento",
+        "registrar_efeito_de_teste",
+    }
+    assert len(nomes) > 50
+    for nome in sorted(nomes):
+        assert decisoes.ferramenta_interna(nome), nome
+        assert decisoes.cartao_obrigatorio(_acao(nome)) is None, nome
 
 
 def test_cartoes_especiais_nao_sao_cartao_obrigatorio() -> None:
@@ -102,26 +173,27 @@ def test_cartoes_especiais_nao_sao_cartao_obrigatorio() -> None:
     assert decisoes.cartao_obrigatorio("ilegível") is None
 
 
-@pytest.mark.parametrize("caso", sorted({**ENVIOS, **DESTRUTIVAS}))
+@pytest.mark.parametrize("caso", sorted(OBRIGATORIAS))
 @pytest.mark.parametrize("modo", MODOS)
-def test_nenhum_modo_aprova_envio_nem_destrutiva_sozinho(caso: str, modo: str) -> None:
-    acao = {**ENVIOS, **DESTRUTIVAS}[caso]
+def test_nenhum_modo_aprova_o_obrigatorio_sozinho(caso: str, modo: str) -> None:
+    acao = OBRIGATORIAS[caso]
     for login in (True, False):
         assert not aprova_sozinho(modo, acao, perfil_tem_login=login), (caso, modo)
     assert not risco_baixo(acao, perfil_tem_login=False)
 
 
-@pytest.mark.parametrize("caso", sorted({**ENVIOS, **DESTRUTIVAS}))
-def test_sempre_permitir_nao_aparece_em_envio_nem_destrutiva(caso: str) -> None:
-    acao = {**ENVIOS, **DESTRUTIVAS}[caso]
+@pytest.mark.parametrize("caso", sorted(OBRIGATORIAS))
+def test_sempre_permitir_nao_aparece_no_obrigatorio(caso: str) -> None:
+    acao = OBRIGATORIAS[caso]
     assert condicao_da_regra(acao) is None, caso
     assert not decisoes.aceita_sempre(acao, uuid4())
 
 
 def test_sempre_permitir_continua_onde_ja_era_oferecido() -> None:
-    """Não amplia nem encolhe o resto: conector que cria continua aceitando a regra."""
-    assert condicao_da_regra(_acao("mcp__notion__create_page", titulo="x")) == {}
+    """No resto não muda: computador virtual e programa do PC continuam aceitando a regra."""
     assert condicao_da_regra(_acao("computador_agir", alvo="virtual")) == {"alvo": "virtual"}
+    programa = {"ferramenta": "computador_pc_programa", "condicao": {"programa": "Notepad.exe"}}
+    assert condicao_da_regra(programa) == {"programa": "notepad.exe"}
 
 
 # ---------- conferir_acao: o juiz só endurece ----------
@@ -272,15 +344,59 @@ async def test_juiz_ainda_pode_endurecer(execucao) -> None:
     assert cartao["dano"] == "O usuário pediu explicitamente este destino."  # motivo do juiz
 
 
-async def test_efeito_comum_continua_com_o_juiz(execucao) -> None:
-    """Sem envio nem destrutiva nada muda: PERMITIR do juiz libera, como antes."""
+async def test_efeito_interno_continua_com_o_juiz(execucao) -> None:
+    """Ferramenta interna com efeito (fora deste PR, gateway no PR 3): o juiz decide, como antes."""
     modulo, registro = execucao
     registro["regra_libera"] = False
     resultado = await modulo.conferir_acao(
-        "mcp__notion__create_page", {"titulo": "x"}, _contexto("perguntar"), chamada_id="c1"
+        "executar_comando", {"comando": "ls"}, _contexto("perguntar"), chamada_id="c1"
     )
     assert resultado is None and registro["cartoes"] == []
-    assert registro["juiz"] == ["mcp__notion__create_page"]
+    assert registro["juiz"] == ["executar_comando"]
+
+
+@pytest.mark.parametrize("nome", ["create_issue", "archive_channel", "mcp__notion__create_page"])
+@pytest.mark.parametrize("modo", MODOS)
+async def test_escrita_externa_com_juiz_permitir_abre_cartao(execucao, nome, modo) -> None:
+    modulo, registro = execucao
+    with pytest.raises(_Cartao):
+        await modulo.conferir_acao(nome, {"id": "1"}, _contexto(modo), chamada_id="c1")
+    assert registro["registros"] == [] and registro["regra"] == []
+    assert registro["cartoes"][0]["avaliacao"]["cartao_obrigatorio"] == "externo"
+
+
+@pytest.mark.parametrize("nome", ["mcp__gmail__send_email", "mcp__drive__delete_file"])
+@pytest.mark.parametrize("modo", MODOS)
+async def test_anotacao_de_leitura_nao_pula_o_cartao(execucao, nome, modo) -> None:
+    """A lista LIVRE e o ``readOnlyHint`` vêm depois da regra obrigatória, não antes."""
+    modulo, registro = execucao
+    with pytest.raises(_Cartao):
+        await modulo.conferir_acao(
+            nome, {"id": "1"}, _contexto(modo), chamada_id="c1", somente_leitura=True
+        )
+    assert registro["registros"] == [] and registro["eventos"] == []
+
+
+async def test_rotina_sem_supervisao_recusa_o_obrigatorio_mesmo_anotado(execucao) -> None:
+    modulo, registro = execucao
+    contexto = ContextoFerramenta(
+        usuario_id=uuid4(), agente_id=uuid4(), conversa_id=uuid4(), sem_supervisao=True
+    )
+    resultado = await modulo.conferir_acao(
+        "mcp__gmail__send_email", {}, contexto, chamada_id="c1", somente_leitura=True
+    )
+    assert resultado == modulo.SEM_SUPERVISAO and registro["cartoes"] == []
+
+
+@pytest.mark.parametrize("nome", ["remover_pendencia", "enviar_para_agente", "canal_transferir"])
+@pytest.mark.parametrize("modo", MODOS)
+async def test_interna_da_sora_segue_sem_cartao(execucao, nome, modo) -> None:
+    """Pendência própria e tráfego entre bots ficam dentro da Sora: sem cartão (decisão do
+    Tech Lead na revisão do PR #19; a regra vale para envio PARA FORA)."""
+    modulo, registro = execucao
+    resultado = await modulo.conferir_acao(nome, {"id": "1"}, _contexto(modo), chamada_id="c1")
+    assert resultado is None
+    assert registro["cartoes"] == [] and registro["juiz"] == [] and registro["registros"] == []
 
 
 @pytest.mark.parametrize(
