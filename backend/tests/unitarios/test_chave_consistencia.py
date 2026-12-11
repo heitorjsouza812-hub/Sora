@@ -17,10 +17,12 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
+from app.agentes import montagem
 from app.agentes.ancora import FERRAMENTAS_DA_ANCORA
 from app.agentes.ferramentas_do_turno import ESSENCIAIS, GRUPOS_ESCONDIDOS
+from app.agentes.middleware import cerca
 from app.api.agentes import FERRAMENTAS_CONHECIDAS
-from app.ferramentas import rotulos
+from app.ferramentas import permissoes, rotulos
 from app.ferramentas.permissoes import (
     FERRAMENTAS_COM_CERCA,
     FERRAMENTAS_POR_PAPEL,
@@ -153,19 +155,50 @@ def test_ferramentas_que_encerram_existem() -> None:
 
 
 def test_tabelas_de_permissoes_sao_definidas_apenas_no_modulo_canonico() -> None:
-    raiz_app = RAIZ / "backend/app"
+    backend = RAIZ / "backend"
+    canonico = Path("app/ferramentas/permissoes.py")
     definicoes: dict[str, list[Path]] = {
         "FERRAMENTAS_POR_PAPEL": [],
         "FERRAMENTAS_COM_CERCA": [],
+        "FERRAMENTAS_NAVEGADOR": [],
     }
     # FERRAMENTAS_DA_ANCORA acrescenta ferramentas à montagem e tem outra finalidade.
-    for arquivo in raiz_app.rglob("*.py"):
-        arvore = ast.parse(arquivo.read_text(encoding="utf-8"), filename=str(arquivo))
-        for no in ast.walk(arvore):
-            if isinstance(no, ast.Name) and isinstance(no.ctx, ast.Store) and no.id in definicoes:
-                definicoes[no.id].append(arquivo.relative_to(raiz_app))
+    listas = {
+        permissoes.FERRAMENTAS_COM_CERCA: "FERRAMENTAS_COM_CERCA",
+        frozenset(permissoes.FERRAMENTAS_NAVEGADOR): "FERRAMENTAS_NAVEGADOR",
+        frozenset(permissoes.FERRAMENTAS_NAVEGADOR_PARA_SUGESTAO): (
+            "FERRAMENTAS_NAVEGADOR_PARA_SUGESTAO"
+        ),
+    }
+    papeis_em_listas = {papel: list(nomes) for papel, nomes in FERRAMENTAS_POR_PAPEL.items()}
+    for pacote in ("app", "workers"):
+        for arquivo in (backend / pacote).rglob("*.py"):
+            relativo = arquivo.relative_to(backend)
+            arvore = ast.parse(arquivo.read_text(encoding="utf-8"), filename=str(relativo))
+            for no in ast.walk(arvore):
+                if (
+                    isinstance(no, ast.Name)
+                    and isinstance(no.ctx, ast.Store)
+                    and no.id in definicoes
+                ):
+                    definicoes[no.id].append(relativo)
+                if relativo == canonico or not isinstance(
+                    no, (ast.Dict, ast.List, ast.Set, ast.Tuple)
+                ):
+                    continue
+                try:
+                    valor = ast.literal_eval(no)
+                except ValueError:
+                    continue  # A expressão contém nomes ou chamadas, não é uma cópia literal.
+                if valor in (FERRAMENTAS_POR_PAPEL, papeis_em_listas):
+                    pytest.fail(f"{relativo}:{no.lineno}: cópia literal de FERRAMENTAS_POR_PAPEL")
+                if isinstance(valor, (list, set, tuple)) and all(isinstance(n, str) for n in valor):
+                    tabela = listas.get(frozenset(valor))
+                    assert tabela is None, f"{relativo}:{no.lineno}: cópia literal de {tabela}"
     for nome, arquivos in definicoes.items():
-        assert arquivos == [Path("ferramentas/permissoes.py")], (nome, arquivos)
+        assert arquivos == [canonico], (nome, arquivos)
+    assert montagem.FERRAMENTAS_POR_PAPEL is permissoes.FERRAMENTAS_POR_PAPEL
+    assert montagem.FERRAMENTAS_NAVEGADOR is permissoes.FERRAMENTAS_NAVEGADOR
 
 
 def test_tabelas_por_papel_so_citam_ferramentas_registradas() -> None:
@@ -200,6 +233,7 @@ def test_ferramentas_internas_de_canal_nao_entram_na_api_de_bots() -> None:
 
 
 def test_cerca_contem_as_mesmas_ferramentas_do_middleware() -> None:
+    assert cerca.FERRAMENTAS_COM_CERCA is permissoes.FERRAMENTAS_COM_CERCA
     assert FERRAMENTAS_COM_CERCA == {"buscar_web", "ler_pagina", "ler_anexo", "chamar_conector"}
 
 
