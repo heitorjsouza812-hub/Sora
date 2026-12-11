@@ -166,7 +166,8 @@ async def _rodar_e_falar(
     ``(status, erro, texto, mensagem_id)`` com status ``enviada``, ``silenciosa`` ou ``falhou``."""
     from app.agentes import ContextoAgente, montar_e_rodar_agente
     from app.ferramentas.base import ContextoFerramenta
-    from app.ferramentas.falar import Falar, falar
+    from app.ferramentas.falar import Falar
+    from app.gateway.host import executar_host
     from workers.cadeia import dependencias_da_etapa
 
     status, erro, texto, mensagem_id = "enviada", None, "", None
@@ -199,7 +200,8 @@ async def _rodar_e_falar(
             status = "silenciosa"
         else:
             texto = limpo
-            await falar(
+            await executar_host(
+                "falar",
                 Falar(texto=f"**{titulo}**\n\n{texto}"),
                 ContextoFerramenta(
                     usuario_id=usuario_id, agente_id=agente_id, conversa_id=conversa_id

@@ -137,7 +137,8 @@ class MiddlewareConversa(AgentMiddleware):
 
     async def _salvar_interrompida(self, texto):
         from app.ferramentas.base import ContextoFerramenta
-        from app.ferramentas.falar import Falar, falar
+        from app.ferramentas.falar import Falar
+        from app.gateway.host import executar_host
 
         if self.interrompida:
             return
@@ -147,7 +148,8 @@ class MiddlewareConversa(AgentMiddleware):
             return
         token = fontes_do_turno.set(self.fontes)
         try:
-            await falar(
+            await executar_host(
+                "falar",
                 Falar(texto=texto or "Resposta interrompida."),
                 ContextoFerramenta(
                     usuario_id=self.contexto.usuario_id,

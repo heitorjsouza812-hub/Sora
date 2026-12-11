@@ -92,14 +92,16 @@ async def garantir_cartao(
         return None
     if await contar_cartoes(contexto.usuario_id) > cartoes_antes:
         return None  # a Sora (o modelo) já preparou
-    if intencao == "grupo":
-        from app.ferramentas.propor_grupo import ProporGrupo, propor_grupo
+    from app.gateway.host import executar_host
 
-        await propor_grupo(ProporGrupo(pedido=pedido[:20_000]), contexto)
+    if intencao == "grupo":
+        from app.ferramentas.propor_grupo import ProporGrupo
+
+        await executar_host("propor_grupo", ProporGrupo(pedido=pedido[:20_000]), contexto)
     else:
-        from app.ferramentas.criar_agente import CriarAgente, criar_agente
+        from app.ferramentas.criar_agente import CriarAgente
 
         nome, papel = nome_e_papel_do_bot(pedido)
-        await criar_agente(CriarAgente(nome=nome, papel=papel), contexto)
+        await executar_host("criar_agente", CriarAgente(nome=nome, papel=papel), contexto)
     registro.info("cartão de %s preparado pela rede de segurança", intencao)
     return intencao

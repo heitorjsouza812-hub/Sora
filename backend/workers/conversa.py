@@ -160,7 +160,8 @@ async def _responder_direto_sem_fila(
     from app.agentes.ancora import aplicar_habilidade_forcada
     from app.agentes.visao import preparar_entrada
     from app.ferramentas.base import ContextoFerramenta
-    from app.ferramentas.falar import Falar, falar
+    from app.ferramentas.falar import Falar
+    from app.gateway.host import executar_host
     from workers.cadeia import dependencias_da_etapa
 
     async with ctx["sessoes"]() as sessao:
@@ -222,7 +223,8 @@ async def _responder_direto_sem_fila(
             historico = historico[:posicao]
     if indisponivel is not None:
         # O modelo escolhido sumiu: avisa e não troca sozinho.
-        await falar(
+        await executar_host(
+            "falar",
             Falar(texto=indisponivel),
             ContextoFerramenta(usuario_id=usuario_id, agente_id=agente_id, conversa_id=conversa_id),
         )
@@ -253,7 +255,8 @@ async def _responder_direto_sem_fila(
         # cartão (aprovação fixa, pergunta ou proposta de grupo).
         # Na resposta direta basta uma resposta textual, enviada pela ferramenta real.
         resposta_falsa = await criar_modelo_falso("resposta_direta").ainvoke([HumanMessage(texto)])
-        await falar(
+        await executar_host(
+            "falar",
             Falar(texto=str(resposta_falsa.content)),
             ContextoFerramenta(usuario_id=usuario_id, agente_id=agente_id, conversa_id=conversa_id),
         )
@@ -267,7 +270,8 @@ async def _responder_direto_sem_fila(
         entrada_usuario = entrada_usuario.com_texto(texto, texto_final)
     for aviso in entrada_usuario.avisos:
         # Ex.: modelo sem visão. O aviso é uma mensagem do bot; conta como fala antes do turno.
-        await falar(
+        await executar_host(
+            "falar",
             Falar(texto=aviso),
             ContextoFerramenta(usuario_id=usuario_id, agente_id=agente_id, conversa_id=conversa_id),
         )
@@ -411,7 +415,8 @@ async def _rodar_e_falar(
     fala por ele; se o provedor falhar, a conversa recebe um aviso em PT-BR em vez de ficar muda."""
     from app.agentes import montar_e_rodar_agente
     from app.ferramentas.base import ContextoFerramenta
-    from app.ferramentas.falar import Falar, falar
+    from app.ferramentas.falar import Falar
+    from app.gateway.host import executar_host
 
     ferramenta = ContextoFerramenta(
         usuario_id=contexto.usuario_id,
@@ -457,7 +462,9 @@ async def _rodar_e_falar(
         )
         if prazo.expired():
             texto = "O tempo deste turno acabou antes de eu conseguir concluir o pedido."
-        await falar(Falar(texto=await _ultima_etapa(ctx, contexto) + texto), ferramenta)
+        await executar_host(
+            "falar", Falar(texto=await _ultima_etapa(ctx, contexto) + texto), ferramenta
+        )
         await _cartao_de_seguranca(ferramenta, pedido_de_equipe, cartoes_antes)
         await publicar_evento(
             ctx["redis_eventos"],
@@ -487,7 +494,7 @@ async def _rodar_e_falar(
                     coletar_fontes(str(m.content).split("Fontes para citação:")[0], fontes)
             token = fontes_do_turno.set(fontes)
             try:
-                await falar(Falar(texto=texto), ferramenta)
+                await executar_host("falar", Falar(texto=texto), ferramenta)
             finally:
                 fontes_do_turno.reset(token)
         elif depois == antes and not texto:
@@ -496,7 +503,7 @@ async def _rodar_e_falar(
             registro.warning(
                 "o modelo terminou o turno da conversa %s sem responder", contexto.conversa_id
             )
-            await falar(Falar(texto=MENSAGEM_FALHA), ferramenta)
+            await executar_host("falar", Falar(texto=MENSAGEM_FALHA), ferramenta)
     if not resultado.get("__interrupt__"):
         await _cartao_de_seguranca(ferramenta, pedido_de_equipe, cartoes_antes)
         await _talvez_aprender(ctx, contexto)
@@ -592,11 +599,13 @@ async def _retomar_pedido(
             )
         except (ModeloEscolhidoIndisponivel, SemModeloDisponivel) as erro:
             from app.ferramentas.base import ContextoFerramenta
-            from app.ferramentas.falar import Falar, falar
+            from app.ferramentas.falar import Falar
+            from app.gateway.host import executar_host
 
             usuario_id, agente_id = conversa.usuario_id, agente.id
             await sessao.commit()
-            await falar(
+            await executar_host(
+                "falar",
                 Falar(
                     texto=(
                         "Conecte um modelo com ferramentas em Configurações → Modelos de IA."
