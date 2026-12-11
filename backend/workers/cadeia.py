@@ -126,20 +126,27 @@ async def _obter_plano(ctx: dict[str, Any], sessao: Any, cadeia: Cadeia) -> Plan
         sessao, cadeia.usuario_id, "planejador", dificuldade=3, precisa=(), escolha=escolha
     )
     ultimo: Exception | None = None
-    for modelo in modelos:
+    for tentativa, modelo in enumerate(modelos, start=1):
         try:
             resposta = await modelo.ainvoke([HumanMessage(prompt)])
             plano = Plano.model_validate_json(_json_do_texto(_conteudo_texto(resposta)))
             validar_plano(plano, tem_modelo_de_imagem=com_imagem)
             return plano
         except Exception as erro:
+            # A exceção pode carregar a resposta do modelo ou dados do provedor.
+            registro.warning(
+                "Cadeia %s: tentativa %d de planejamento falhou (%s).",
+                cadeia.id,
+                tentativa,
+                type(erro).__name__,
+            )
             ultimo = erro
     # Só falha de provedor vira o aviso do modelo escolhido; plano ilegível segue o de sempre.
     if ultimo is not None and falha_de_provedor(ultimo):
         aviso = texto_da_falha(modelos, ultimo)
         if aviso is not None:
             raise FalhaDoModeloEscolhido(aviso) from ultimo
-    raise RuntimeError(f"o planejador nao devolveu um plano valido: {ultimo}")
+    raise RuntimeError("O planejador não devolveu um plano válido.")
 
 
 async def _mensagem_final(ctx, sessao, cadeia, texto):
@@ -163,16 +170,13 @@ FALHA_DA_CADEIA = (
 
 
 async def _falhar_cadeia(
-    ctx: dict[str, Any], sessao: Any, cadeia: Cadeia, aviso: str | None = None
+    ctx: dict[str, Any], sessao: Any, cadeia_id: UUID, aviso: str | None = None
 ) -> None:
     """Cadeia ``falhou`` + evento: o usuário nunca fica olhando uma cadeia presa. ``aviso`` troca
     o texto padrão (ex.: o modelo escolhido no seletor falhou)."""
-    cadeia_id = cadeia.id
     await sessao.rollback()
     cadeia = await sessao.get(Cadeia, cadeia_id, with_for_update=True)
-    if cadeia is None:
-        return
-    if cadeia.status in {StatusCadeia.CANCELADA, StatusCadeia.CONCLUIDA, StatusCadeia.FALHOU}:
+    if cadeia is None or cadeia.status != StatusCadeia.PLANEJANDO:
         return
     cadeia.status = StatusCadeia.FALHOU
     await _mensagem_final(
@@ -196,15 +200,21 @@ async def _falhar_cadeia(
 async def planejar_cadeia(ctx: dict[str, Any], cadeia_id: str) -> None:
     """Chama o planejador (N3), grava o plano, cria as etapas e um especialista
     por papel; emite ``agente.criado`` e ``cadeia.criada``. Quem põe na fila: a API.
-    Qualquer erro vira ``falhou`` com evento (a cadeia nunca fica presa em ``planejando``)."""
+    Uma falha no planejamento ou na criação das etapas vira ``falhou`` com evento."""
     fabrica = ctx["sessoes"]
+    id_cadeia = _uuid(cadeia_id)
     async with fabrica() as sessao:
-        cadeia = await sessao.get(Cadeia, _uuid(cadeia_id), with_for_update=True)
+        cadeia = await sessao.get(Cadeia, id_cadeia, with_for_update=True)
         if cadeia is None or cadeia.status != StatusCadeia.PLANEJANDO:
             return
         try:
             eventos = await _criar_equipe(ctx, sessao, cadeia)
         except Exception as erro:
+            registro.error(
+                "Cadeia %s: falha ao planejar e criar etapas (%s).",
+                id_cadeia,
+                type(erro).__name__,
+            )
             from app.preferencias_conversa import (
                 FalhaDoModeloEscolhido,
                 ModeloEscolhidoIndisponivel,
@@ -215,7 +225,7 @@ async def planejar_cadeia(ctx: dict[str, Any], cadeia_id: str) -> None:
                 if isinstance(erro, FalhaDoModeloEscolhido | ModeloEscolhidoIndisponivel)
                 else None
             )
-            await _falhar_cadeia(ctx, sessao, cadeia, aviso)
+            await _falhar_cadeia(ctx, sessao, id_cadeia, aviso)
             return
         eventos_agentes, eventos_etapas = eventos
         for evento in eventos_agentes:
