@@ -1,6 +1,4 @@
 # STATUS — Plano de correções no lugar
-| `backend/migrations/versions/0028_*`, `backend/app/modelos/tabelas.py`, `backend/app/modelos/enumeracoes.py`, `backend/app/gateway/hash_acao.py` e testes novos | Codex | 2026-12-10 | Fase 1, PR `feat/gateway-migracao` (0028 + hash, sem ligar no fluxo) |
-| `app/src/components/settings/**`, API de conectores em `app/src/api/` e testes | Claude | 2026-12-10 | Fase 1, PR `feat/mcp-politica-ui` (rascunho até o 5b) |
 
 > Editado **só pelo Tech Lead**, no worktree principal `C:/dev/sora` (ramo `onda3`), em commit direto.
 > Codex e Claude pedem lock e informam resultado pelo T3 Code; o Tech Lead registra aqui.
@@ -127,7 +125,11 @@ PR de teste da 0.2: [#3](https://github.com/heitorjsouza812-hub/Sora/pull/3) (`c
 | Arquivo / pasta | Dono | Desde | Motivo |
 |---|---|---|---|
 | `STATUS.md`, `.github/**`, `CLAUDE.md`, `AGENTS.md`, `log/**`, `docs/benchmarks/**` | Tech Lead | 2026-11-25 | §9 |
-| `backend/app/revisor/**`, `backend/prompts/revisor_acoes.*` (versão nova do prompt, sem apagar a v1), `backend/app/agentes/middleware/revisor.py`, testes do revisor | Codex | 2026-12-10 | Fase 1, PR `fix/envio-sempre-cartao` |
+| `backend/app/revisor/**`, `backend/prompts/revisor_acoes.*` (versão nova do prompt, sem apagar a v1), `backend/app/agentes/middleware/revisor.py`, testes do revisor; `backend/app/agentes/ancora.py` só no ponto do `somente_leitura` (~312) | Claude | 2026-12-10 | Fase 1, PR `fix/envio-sempre-cartao` ([#19](https://github.com/heitorjsouza812-hub/Sora/pull/19)). O Codex não iniciava (Modo de desenvolvedor do Windows desligado) e o Heitor passou o PR ao Claude; revisão do Codex |
+| `backend/app/ferramentas/permissoes.py`, `backend/app/agentes/montagem.py`, `backend/app/agentes/middleware/cerca.py`, importadores das tabelas (`api/agentes.py`, `api/compartilhar.py`, `bot_por_descricao.py`, `rascunhos_bot.py`, `middleware/limites.py`, só o necessário) e testes | Codex | 2026-12-10 | Fase 1, PR `refactor/tabela-papeis` ([#16](https://github.com/heitorjsouza812-hub/Sora/pull/16)) |
+| `backend/migrations/versions/0028_*`, `backend/app/modelos/tabelas.py`, `backend/app/modelos/enumeracoes.py`, `backend/app/gateway/hash_acao.py` e testes novos | Codex | 2026-12-10 | Fase 1, PR `feat/gateway-migracao` (0028 + hash, sem ligar no fluxo) |
+| `app/src/components/settings/**`, API de conectores em `app/src/api/` e testes | Claude | 2026-12-10 | Fase 1, PR `feat/mcp-politica-ui` (rascunho até o 5b) |
+| `backend/workers/cadeia.py` e testes | Codex | 2026-12-10 | PR `fix/planejar-cadeia-erro` ([#18](https://github.com/heitorjsouza812-hub/Sora/pull/18)) |
 | `backend/pyproject.toml`, `backend/uv.lock` | Tech Lead | 2026-11-25 | 0.2 (`pytest-repeat`); liberado depois do `f2fb882` (pedir lock antes de mudar) |
 | `backend/app/conectores/**`, `backend/app/ferramentas/catalogo_preguicoso.py`, `backend/tests/unitarios/{test_rakazo_fase1,test_rakazo_fase3,test_engrenagem_pedido}.py`, `backend/tests/integracao/test_mcp_aprovacao.py` (novo), `backend/app/agentes/ancora.py` (só se preciso) | Codex | 2026-11-25 | 0.3 |
 | `backend/app/llm/falso.py`, `backend/workers/{conversa,configuracao}.py` (só leitura dos prazos por variável), `backend/tests/ponta_a_ponta/**`, `backend/tests/conftest.py`, `backend/tests/integracao/{conftest,relogio_base}.py`, ferramenta de teste nova (só com `SORA_MODELO_FALSO=1`) | Codex | 2026-11-25 | 0.4 (começa depois do PR da 0.3) |
