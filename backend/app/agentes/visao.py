@@ -91,6 +91,45 @@ def _lista(anexos: Iterable[AnexoDaEntrada]) -> str:
     return "<anexos_do_usuario>\n" + "\n".join(linhas) + "\n</anexos_do_usuario>"
 
 
+def texto_com_lista(texto: str, anexos: Iterable[AnexoDaEntrada]) -> str:
+    """O texto do usuário seguido de ``<anexos_do_usuario>`` (nome, tipo e ``anexo_id``).
+
+    É o cabeçalho do turno atual e também o que volta das mensagens antigas do usuário: lá vai
+    só a lista, sem conteúdo nem imagem, e ``ler_anexo`` abre o arquivo pelo id quando o pedido
+    novo precisar dele ("refaça fevereiro")."""
+    anexos = list(anexos)
+    if not anexos:
+        return texto
+    return f"{texto}\n\n{_lista(anexos)}" if texto.strip() else _lista(anexos)
+
+
+async def anexos_das_mensagens(
+    sessao: AsyncSession, usuario_id: UUID, mensagens: Iterable[Any]
+) -> dict[Any, list[AnexoDaEntrada]]:
+    """Anexos do dono de cada mensagem antiga (``id`` → anexos), numa consulta só.
+
+    Mesma trava da ferramenta: só entra anexo do próprio usuário; id alheio, apagado ou
+    malformado some em silêncio (um valor ruim no histórico não derruba o turno)."""
+    pedidos: dict[Any, list[UUID]] = {}
+    for mensagem in mensagens:
+        ids: list[UUID] = []
+        for valor in mensagem.anexos or ():
+            try:
+                ids.append(UUID(str(valor)))
+            except ValueError:
+                continue
+        if ids:
+            pedidos[mensagem.id] = ids
+    if not pedidos:
+        return {}
+    achados = await anexos_do_dono(sessao, usuario_id, (i for ids in pedidos.values() for i in ids))
+    por_id = {anexo.id: anexo for anexo in achados}
+    return {
+        mensagem_id: [por_id[i] for i in dict.fromkeys(ids) if i in por_id]
+        for mensagem_id, ids in pedidos.items()
+    }
+
+
 def _quais(nomes: list[str]) -> str:
     if len(nomes) == 1:
         return f"a imagem {nomes[0]}"
@@ -109,7 +148,7 @@ async def montar_entrada(
     if not anexos:
         return EntradaDoUsuario(conteudo=texto)
     imagens = [a for a in anexos if a.tipo in TIPOS_IMAGEM]
-    cabecalho = f"{texto}\n\n{_lista(anexos)}" if texto.strip() else _lista(anexos)
+    cabecalho = texto_com_lista(texto, anexos)
     if not imagens:
         return EntradaDoUsuario(conteudo=cabecalho)
 

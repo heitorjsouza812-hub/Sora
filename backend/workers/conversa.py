@@ -158,7 +158,7 @@ async def _responder_direto_sem_fila(
     ``mensagem.*``, terminando com ``sugestoes``. Quem põe na fila: a API."""
     from app.agentes import ContextoAgente
     from app.agentes.ancora import aplicar_habilidade_forcada
-    from app.agentes.visao import preparar_entrada
+    from app.agentes.visao import anexos_das_mensagens, preparar_entrada, texto_com_lista
     from app.ferramentas.base import ContextoFerramenta
     from app.ferramentas.falar import Falar, falar
     from workers.cadeia import dependencias_da_etapa
@@ -220,6 +220,11 @@ async def _responder_direto_sem_fila(
         if mensagem_id is not None:
             posicao = next((i for i, m in enumerate(historico) if str(m.id) == mensagem_id), 0)
             historico = historico[:posicao]
+        # Turnos antigos do usuário voltam com a lista dos anexos (só nome e anexo_id, nunca o
+        # conteúdo nem a imagem): sem ela, "refaça fevereiro" não tinha como reler o arquivo.
+        anexos_antigos = await anexos_das_mensagens(
+            sessao, usuario_id, (m for m in historico if m.autor == AutorMensagem.USUARIO)
+        )
     if indisponivel is not None:
         # O modelo escolhido sumiu: avisa e não troca sozinho.
         await falar(
@@ -279,7 +284,7 @@ async def _responder_direto_sem_fila(
         antes=antes,
         entrada={
             "messages": [
-                HumanMessage(m.conteudo)
+                HumanMessage(texto_com_lista(m.conteudo, anexos_antigos.get(m.id, ())))
                 if m.autor == AutorMensagem.USUARIO
                 else AIMessage(m.conteudo)
                 for m in historico
