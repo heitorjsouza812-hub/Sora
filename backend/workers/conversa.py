@@ -158,7 +158,12 @@ async def _responder_direto_sem_fila(
     ``mensagem.*``, terminando com ``sugestoes``. Quem põe na fila: a API."""
     from app.agentes import ContextoAgente
     from app.agentes.ancora import aplicar_habilidade_forcada
-    from app.agentes.visao import anexos_das_mensagens, preparar_entrada, texto_com_lista
+    from app.agentes.visao import (
+        anexos_das_mensagens,
+        blocos_dos_turnos_antigos,
+        com_bloco,
+        preparar_entrada,
+    )
     from app.ferramentas.base import ContextoFerramenta
     from app.ferramentas.falar import Falar, falar
     from workers.cadeia import dependencias_da_etapa
@@ -222,8 +227,11 @@ async def _responder_direto_sem_fila(
             historico = historico[:posicao]
         # Turnos antigos do usuário voltam com a lista dos anexos (só nome e anexo_id, nunca o
         # conteúdo nem a imagem): sem ela, "refaça fevereiro" não tinha como reler o arquivo.
-        anexos_antigos = await anexos_das_mensagens(
-            sessao, usuario_id, (m for m in historico if m.autor == AutorMensagem.USUARIO)
+        # A lista tem orçamento próprio; os mais recentes ficam e o resto vira "+N anteriores".
+        do_usuario = [m for m in historico if m.autor == AutorMensagem.USUARIO]
+        blocos_antigos = blocos_dos_turnos_antigos(
+            [m.id for m in do_usuario],
+            await anexos_das_mensagens(sessao, usuario_id, do_usuario),
         )
     if indisponivel is not None:
         # O modelo escolhido sumiu: avisa e não troca sozinho.
@@ -284,7 +292,7 @@ async def _responder_direto_sem_fila(
         antes=antes,
         entrada={
             "messages": [
-                HumanMessage(texto_com_lista(m.conteudo, anexos_antigos.get(m.id, ())))
+                HumanMessage(com_bloco(m.conteudo, blocos_antigos.get(m.id, "")))
                 if m.autor == AutorMensagem.USUARIO
                 else AIMessage(m.conteudo)
                 for m in historico
