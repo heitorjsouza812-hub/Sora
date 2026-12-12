@@ -26,6 +26,7 @@ class EntradaFerramenta:
     meta: MetaFerramenta
     descricao: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
+    escopo: ContextoFerramenta | None = None
 
 
 def entrada_nativa(nome: str) -> EntradaFerramenta | None:

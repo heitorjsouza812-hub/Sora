@@ -917,7 +917,7 @@
 
       return {
         versao: VERSAO, assinatura, observar, procurar, localizar, fixar, evidencia, estado, semantica,
-        alvo_politica: alvoPolitica, opcoes_select: opcoesDoSelect, fixar_opcao: fixarOpcao, superficies, contar_texto: contarTexto, cursor,
+        documento_focado: () => document.hasFocus(), alvo_politica: alvoPolitica, opcoes_select: opcoesDoSelect, fixar_opcao: fixarOpcao, superficies, contar_texto: contarTexto, cursor,
         refs_guardadas: () => S.refs.size, alvo_atual: () => S.alvo,
       };
     })();

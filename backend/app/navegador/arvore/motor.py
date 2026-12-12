@@ -763,7 +763,8 @@ class NavegadorArvore:
                 while True:
                     focado = None
                     for filho in quadro.child_frames:
-                        if await filho.evaluate("document.hasFocus()"):
+                        self._quadro = filho
+                        if await self._js("documento_focado"):
                             focado = filho
                             break
                     if focado is None:

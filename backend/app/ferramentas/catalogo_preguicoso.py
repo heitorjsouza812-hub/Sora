@@ -17,14 +17,28 @@ costuma acertar o nome sem buscar.
 
 from __future__ import annotations
 
+import hashlib
 import json
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from jsonschema.exceptions import SchemaError, ValidationError
+from jsonschema.validators import validator_for
 from pydantic import BaseModel, Field
+from referencing import Registry
+from referencing.exceptions import Unresolvable
 
-from app.ferramentas.base import ErroFerramenta
+from app import gateway
+from app.ferramentas.base import ContextoFerramenta, ErroFerramenta
+from app.gateway.catalogo import EntradaFerramenta
+from app.gateway.ferramenta_langchain import (
+    FerramentaGateway,
+    chamada_atual,
+    montar_ferramenta,
+)
+from app.gateway.tipos import Chamada, MetaFerramenta
+from app.revisor.politica import Politica
 
 if TYPE_CHECKING:
     from langchain_core.tools import BaseTool
@@ -39,14 +53,15 @@ MAX_CONSULTA = 200
 MAX_GRUPO = 200
 GRUPO_PADRAO = "outros"
 
-AntesDeExecutar = Callable[["BaseTool", dict[str, Any]], Awaitable[None]]
-"""Gancho chamado antes de rodar a ferramenta (revisor de ações, registro, limites)."""
+
+class EntradaDesconhecida(ErroFerramenta):
+    pass
 
 
 @dataclass(frozen=True, slots=True)
 class Entrada:
     id: str
-    ferramenta: BaseTool
+    ferramenta: FerramentaGateway
     grupo: str
 
 
@@ -70,13 +85,13 @@ def nome_curto(ferramenta: BaseTool) -> str:
 
 
 def somente_leitura(ferramenta: BaseTool) -> bool:
-    """Anotação do MCP (``readOnlyHint``) ou, sem ela, o nome (``get``/``list``/``buscar``…)."""
+    """Classificação de leitura declarada no catálogo ou inferida pelo nome."""
     from app.revisor.politica import parece_somente_leitura
 
-    metadata = getattr(ferramenta, "metadata", None) or {}
-    dica = metadata.get("readOnlyHint", metadata.get("somente_leitura"))
-    if isinstance(dica, bool):
-        return dica
+    if isinstance(ferramenta, FerramentaGateway):
+        leitura = ferramenta.entrada.meta.somente_leitura
+        if leitura is not None:
+            return leitura
     return parece_somente_leitura(nome_curto(ferramenta))
 
 
@@ -142,7 +157,7 @@ class CatalogoFerramentas:
 
     def __init__(
         self,
-        ferramentas: Sequence[BaseTool],
+        ferramentas: Sequence[FerramentaGateway],
         grupo_padrao: str = GRUPO_PADRAO,
         guias: Mapping[str, str] | None = None,
     ) -> None:
@@ -227,7 +242,7 @@ class CatalogoFerramentas:
         candidatas = [e for e in self.entradas if nome_curto(e.ferramenta) == identificador]
         if len(candidatas) == 1:
             return self._conferir_tamanho(candidatas[0])
-        raise ErroFerramenta("Ferramenta desconhecida ou não autorizada para este bot.")
+        raise EntradaDesconhecida("Ferramenta desconhecida ou não autorizada para este bot.")
 
     @staticmethod
     def _conferir_tamanho(entrada: Entrada) -> Entrada:
@@ -267,83 +282,53 @@ class CatalogoFerramentas:
         self,
         identificador: str,
         argumentos: dict[str, Any],
+        ctx: ContextoFerramenta,
         *,
-        antes_de_executar: AntesDeExecutar,
+        thread_proprio: str | None = None,
+        cartoes_retomados: set[str] | None = None,
     ) -> Any:
-        entrada = self.encontrar(identificador)
-        if not isinstance(argumentos, dict):
-            raise ErroFerramenta("Os argumentos precisam ser um objeto.")
-        validar_argumentos(esquema_json(entrada.ferramenta), argumentos)
-        await antes_de_executar(entrada.ferramenta, argumentos)
-        return await entrada.ferramenta.ainvoke(argumentos)
-
-
-# ---------- validação mínima de JSON Schema ----------
-
-_TIPOS: dict[str, tuple[type, ...]] = {
-    "string": (str,),
-    "integer": (int,),
-    "number": (int, float),
-    "boolean": (bool,),
-    "array": (list,),
-    "object": (dict,),
-    "null": (type(None),),
-}
-
-
-def _tipo_confere(valor: Any, tipo: Any) -> bool:
-    tipos = tipo if isinstance(tipo, list) else [tipo]
-    for nome in tipos:
-        esperado = _TIPOS.get(str(nome))
-        if esperado is None:
-            return True
-        if isinstance(valor, bool) and nome in ("integer", "number"):
-            continue
-        if isinstance(valor, esperado):
-            return True
-    return False
-
-
-def validar_argumentos(
-    esquema: dict[str, Any], argumentos: dict[str, Any], caminho: str = ""
-) -> None:
-    """Confere obrigatórios, tipos, ``enum`` e ``additionalProperties: false``.
-
-    Não é um validador completo de JSON Schema; segura os erros comuns do modelo antes de
-    gastar uma chamada ao servidor. ``patternProperties`` + ``additionalProperties: false``
-    é recusado (não dá para conferir com segurança aqui).
-    """
-    if (
-        esquema.get("patternProperties") is not None
-        and esquema.get("additionalProperties") is False
-    ):
-        raise ErroFerramenta(
-            "Esquema não suportado: patternProperties com additionalProperties false."
+        try:
+            ferramenta = self.encontrar(identificador).ferramenta
+        except EntradaDesconhecida:
+            return await gateway.executar(identificador, argumentos, ctx, catalogo={})
+        if not isinstance(ferramenta, FerramentaGateway) or ferramenta.entrada.meta.meta_catalogo:
+            return await gateway.executar(identificador, argumentos, ctx, catalogo={})
+        entrada = ferramenta.entrada
+        chamada_id = _id_do_catalogo(
+            [thread_proprio, chamada_atual.get(), entrada.nome, argumentos]
         )
-    propriedades: dict[str, Any] = esquema.get("properties") or {}
-    faltando = [c for c in esquema.get("required") or [] if c not in argumentos]
-    if faltando:
-        raise ErroFerramenta(
-            f"Argumentos inválidos: faltam {', '.join(caminho + c for c in faltando)}."
+        legado = _id_do_catalogo([entrada.nome, argumentos]) if cartoes_retomados else None
+        resultado = await gateway.executar(
+            entrada.nome,
+            argumentos,
+            ctx,
+            chamada=Chamada(
+                chamada_id,
+                origem="catalogo",
+                turno_id=ctx.etapa_painel or ctx.etapa_id,
+                chamada_legada=legado,
+                cartoes_retomados=cartoes_retomados,
+            ),
+            catalogo={entrada.nome: entrada},
         )
-    if esquema.get("additionalProperties") is False:
-        sobrando = [c for c in argumentos if c not in propriedades]
-        if sobrando:
-            raise ErroFerramenta(
-                f"Argumentos inválidos: não existem {', '.join(caminho + c for c in sobrando)}."
-            )
-    for chave, valor in argumentos.items():
-        regra = propriedades.get(chave)
-        if not isinstance(regra, dict):
-            continue
-        if "type" in regra and not _tipo_confere(valor, regra["type"]):
-            raise ErroFerramenta(
-                f"Argumentos inválidos: {caminho}{chave} deveria ser {regra['type']}."
-            )
-        if "enum" in regra and valor not in regra["enum"]:
-            raise ErroFerramenta(f"Argumentos inválidos: {caminho}{chave} fora das opções.")
-        if isinstance(valor, dict) and regra.get("type") == "object":
-            validar_argumentos(regra, valor, f"{caminho}{chave}.")
+        return resultado
+
+
+def _id_do_catalogo(campos: list[Any]) -> str:
+    # Mantém os cartões pendentes gravados antes da migração para o gateway.
+    return hashlib.sha1(json.dumps(campos, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def validar_argumentos(esquema: dict[str, Any], argumentos: dict[str, Any]) -> None:
+    """Valida o JSON Schema do conector no processo, sem buscar refs pela rede."""
+    try:
+        validador = validator_for(esquema)
+        validador.check_schema(esquema)
+        validador(esquema, registry=Registry()).validate(argumentos)
+    except (SchemaError, Unresolvable, RecursionError) as erro:
+        raise ErroFerramenta("Esquema inv?lido ou indispon?vel.") from erro
+    except ValidationError as erro:
+        raise ErroFerramenta("Argumentos inv?lidos. Confira o esquema.") from erro
 
 
 # ---------- as três meta-ferramentas ----------
@@ -365,30 +350,28 @@ class ExecutarFerramenta(BaseModel):
 
 
 def montar_catalogo(
-    ferramentas: Sequence[BaseTool],
+    ferramentas: Sequence[FerramentaGateway],
+    ctx: ContextoFerramenta,
     *,
     prefixo: str = "conectores",
     rotulo: str = "dos conectores",
-    antes_de_executar: AntesDeExecutar | None,
+    thread_proprio: str | None = None,
+    cartoes_retomados: Callable[[], set[str] | None] | None = None,
     limite_direto: int = LIMITE_DIRETO,
     grupo_padrao: str = GRUPO_PADRAO,
     guias: Mapping[str, str] | None = None,
-) -> list[BaseTool]:
+) -> list[FerramentaGateway]:
     """Devolve as ferramentas direto (até ``limite_direto``, 20) ou as três meta-ferramentas.
 
-    A execução pelo catálogo exige um gancho de revisão em ``antes_de_executar``.
     ``guias`` (id da ferramenta ou nome do grupo → texto) vai junto da primeira carga da
     ferramenta, em vez de ficar no prompt de sistema de todo turno.
     """
-    from langchain_core.tools import StructuredTool
 
     if prefixo.startswith("mcp_"):
         # A Anthropic recusa nomes ``mcp_…`` (um sublinhado) em alguns endpoints.
         raise ValueError("Prefixo do catálogo não pode começar com 'mcp_'.")
     if len(ferramentas) <= limite_direto:
         return list(ferramentas)
-    if antes_de_executar is None:
-        raise ValueError("O catálogo de ferramentas exige um gancho de revisão.")
 
     catalogo = CatalogoFerramentas(ferramentas, grupo_padrao, guias)
     agrupado = catalogo.grupos()
@@ -403,42 +386,41 @@ def montar_catalogo(
             "listar os nomes de um grupo, ou 'consulta' para buscar."
         )
 
-    async def _buscar(consulta: str = "", grupo: str = "", limite: int = LIMITE_BUSCA) -> str:
-        return json.dumps(catalogo.buscar(consulta, grupo, limite), ensure_ascii=False)
+    async def buscar(args: BuscarFerramentas, _ctx: ContextoFerramenta) -> str:
+        return json.dumps(
+            catalogo.buscar(args.consulta, args.grupo, args.limite), ensure_ascii=False
+        )
 
-    async def _carregar(id: str) -> str:
-        try:
-            return json.dumps(catalogo.carregar(id), ensure_ascii=False)
-        except ErroFerramenta as erro:
-            return f"Erro: {erro}"
+    async def carregar(args: CarregarFerramenta, _ctx: ContextoFerramenta) -> str:
+        return json.dumps(catalogo.carregar(args.id), ensure_ascii=False)
 
-    async def _executar(id: str, argumentos: dict[str, Any]) -> Any:
-        # Erro de ferramenta (id errado, argumento inválido, ação negada) volta ao modelo como
-        # texto; a interrupção do cartão (GraphInterrupt) não é ErroFerramenta e passa direto.
-        try:
-            return await catalogo.executar(id, argumentos, antes_de_executar=antes_de_executar)
-        except ErroFerramenta as erro:
-            return f"Erro: {erro}"
+    async def executar(args: ExecutarFerramenta, ctx: ContextoFerramenta) -> Any:
+        return await catalogo.executar(
+            args.id,
+            args.argumentos,
+            ctx,
+            thread_proprio=thread_proprio,
+            cartoes_retomados=cartoes_retomados() if cartoes_retomados is not None else None,
+        )
 
-    return [
-        StructuredTool.from_function(
-            coroutine=_buscar,
-            name=f"{prefixo}_buscar_ferramentas",
-            description=descricao_busca,
-            args_schema=BuscarFerramentas,
-            metadata={"somente_leitura": True},
+    leitura = MetaFerramenta(Politica.LIVRE, meta_catalogo=True, somente_leitura=True)
+    entradas = (
+        EntradaFerramenta(
+            f"{prefixo}_buscar_ferramentas", BuscarFerramentas, buscar, leitura, descricao_busca
         ),
-        StructuredTool.from_function(
-            coroutine=_carregar,
-            name=f"{prefixo}_carregar_ferramenta",
-            description=f"Carrega os parâmetros de uma ferramenta {rotulo} pelo id.",
-            args_schema=CarregarFerramenta,
-            metadata={"somente_leitura": True},
+        EntradaFerramenta(
+            f"{prefixo}_carregar_ferramenta",
+            CarregarFerramenta,
+            carregar,
+            leitura,
+            f"Carrega os parâmetros de uma ferramenta {rotulo} pelo id.",
         ),
-        StructuredTool.from_function(
-            coroutine=_executar,
-            name=f"{prefixo}_executar_ferramenta",
-            description=f"Roda uma ferramenta {rotulo} pelo id, com os argumentos do esquema.",
-            args_schema=ExecutarFerramenta,
+        EntradaFerramenta(
+            f"{prefixo}_executar_ferramenta",
+            ExecutarFerramenta,
+            executar,
+            MetaFerramenta(meta_catalogo=True),
+            f"Roda uma ferramenta {rotulo} pelo id, com os argumentos do esquema.",
         ),
-    ]
+    )
+    return [montar_ferramenta(entrada, ctx) for entrada in entradas]

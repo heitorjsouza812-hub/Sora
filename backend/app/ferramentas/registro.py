@@ -1,9 +1,8 @@
-"""Registro das ferramentas e montagem como ``@tool`` do LangChain (especificação
-§4 e §6.1: ``@tool`` com ``args_schema`` = a classe Pydantic).
-"""
+"""Esquemas nativos e ferramentas do turno montadas pelo gateway."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
@@ -27,9 +26,10 @@ from app.ferramentas.perguntar import Perguntar
 from app.ferramentas.propor_grupo import ProporGrupo
 from app.ferramentas.ver_especialista import VerEspecialista
 from app.ferramentas.veredito import Veredito
+from app.gateway.metadados import METADADOS
 
 if TYPE_CHECKING:
-    from langchain_core.tools import BaseTool
+    from app.gateway.ferramenta_langchain import FerramentaGateway
 
 ESQUEMAS: dict[str, type[BaseModel]] = {
     "falar": Falar,
@@ -181,64 +181,24 @@ async def _registrar_efeito_de_teste(contexto: ContextoFerramenta) -> str:
     return "Efeito de teste registrado."
 
 
-def criar_ferramentas(nomes: list[str], contexto: ContextoFerramenta) -> list[BaseTool]:
-    """Monta as ferramentas pedidas como ``@tool`` do LangChain, presas ao contexto.
+def criar_ferramentas(
+    nomes: list[str],
+    contexto: ContextoFerramenta,
+    *,
+    cartoes_retomados: Callable[[], set[str] | None] | None = None,
+) -> list[FerramentaGateway]:
+    from app.gateway.catalogo import entrada_nativa
+    from app.gateway.ferramenta_langchain import montar_ferramenta
 
-    Cada ferramenta vira uma ``StructuredTool`` assíncrona com ``args_schema`` = a classe
-    Pydantic. ``ErroFerramenta`` volta ao modelo como texto ("Erro: …"); a interrupção do
-    LangGraph (``perguntar``, ``criar_agente``) passa direto. ``entregar`` e ``veredito``
-    usam ``return_direct``: depois delas o laço do agente termina.
-    """
-    from importlib import import_module
-
-    from langchain_core.tools import StructuredTool
-
-    from app.ferramentas.base import ErroFerramenta
-
-    def montar(nome: str) -> BaseTool:
-        if nome == "registrar_efeito_de_teste":
-            from app.llm.falso import modelo_falso_ativo
-
-            if modelo_falso_ativo():
-
-                async def executar_efeito() -> str:
-                    return await _registrar_efeito_de_teste(contexto)
-
-                return StructuredTool.from_function(
-                    coroutine=executar_efeito,
-                    name=nome,
-                    description="Registra um efeito contável no banco de teste.",
-                    args_schema=RegistrarEfeitoDeTeste,
-                )
-        esquema = ESQUEMAS.get(nome)
-        if esquema is None:
+    ferramentas = []
+    for nome in dict.fromkeys(nomes):
+        entrada = entrada_nativa(nome)
+        if entrada is None:
             raise ValueError(f"Ferramenta desconhecida: {nome}")
-        modulo = MODULO_DA_FERRAMENTA.get(nome, f"app.ferramentas.{nome}")
-        funcao = getattr(import_module(modulo), nome)
-
-        async def executar(**argumentos):
-            from app.revisor.contaminacao import marcar_se_externo
-
-            try:
-                resultado = await funcao(esquema(**argumentos), contexto)
-            except ErroFerramenta as erro:
-                return f"Erro: {erro}"
-            # Página, busca, anexo, tela, mensagem de cliente: daqui em diante o modo "total"
-            # não aprova sozinho o que tem risco (``app/revisor/contaminacao.py``).
-            marcar_se_externo(nome, contexto)
-            return resultado
-
-        return StructuredTool.from_function(
-            coroutine=executar,
-            name=nome,
-            description=(esquema.__doc__ or nome).strip(),
-            args_schema=esquema,
-            return_direct=nome in FERRAMENTAS_QUE_ENCERRAM,
+        ferramentas.append(
+            montar_ferramenta(entrada, contexto, cartoes_retomados=cartoes_retomados)
         )
+    return ferramentas
 
-    return [montar(nome) for nome in dict.fromkeys(nomes)]
 
-
-FERRAMENTAS_QUE_ENCERRAM: frozenset[str] = frozenset(
-    {"entregar", "veredito", "canal_transferir", "canal_resultado"}
-)
+FERRAMENTAS_QUE_ENCERRAM = frozenset(nome for nome, meta in METADADOS.items() if meta.encerra)

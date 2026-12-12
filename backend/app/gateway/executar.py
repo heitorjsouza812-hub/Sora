@@ -5,14 +5,19 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Mapping
+from dataclasses import replace
 from time import monotonic
 from typing import Any
+from uuid import uuid4
 
 from pydantic import ValidationError
+from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.ferramentas.base import PRAZO_FERRAMENTA_SEGUNDOS, ContextoFerramenta, ErroFerramenta
+from app.gateway.autorizacao import conferir_acao
 from app.gateway.catalogo import ArgumentosValidados, EntradaFerramenta, entrada_nativa
+from app.gateway.consequencias import Preparacao
 from app.gateway.tipos import (
     CartaoProprio,
     Chamada,
@@ -65,47 +70,72 @@ async def executar(
     except (ValidationError, ErroFerramenta):
         return falha("erro", "argumentos_invalidos", "Argumentos inválidos. Confira o esquema.")
 
-    # As ferramentas validam caminho, domínio e programa no serviço que detém o recurso.
+    if entrada.escopo is not None and entrada.escopo != ctx:
+        return falha("negado", "escopo_invalido", "Ferramenta fora do escopo deste turno.")
+
     meta = entrada.meta
-    if not meta.meta_catalogo:
-        if meta.politica is None:
-            return falha("negado", "politica_indisponivel", "Política da ferramenta indisponível.")
-        if ctx.sem_supervisao and not pode_sem_supervisao(
-            nome, somente_leitura=meta.somente_leitura
-        ):
-            return falha("negado", "sem_supervisao", revisor.SEM_SUPERVISAO)
-        if meta.cartao_proprio is not CartaoProprio.SUBSTITUI:
-            dados = chamada or Chamada("")
-            try:
-                negada = await revisor.conferir_acao(
-                    nome,
-                    argumentos,
-                    ctx,
-                    chamada_id=dados.chamada_id,
-                    chamada_legada=dados.chamada_legada,
-                    cartoes_retomados=dados.cartoes_retomados,
-                    somente_leitura=meta.somente_leitura,
-                )
-            except (SQLAlchemyError, OSError, RuntimeError):
-                registro.warning("política indisponível para %s", nome, exc_info=True)
-                return falha(
-                    "negado", "politica_indisponivel", "Política da ferramenta indisponível."
-                )
-            if negada is not None:
-                return falha("negado", "acao_negada", negada)
+    if not meta.meta_catalogo and meta.politica is None:
+        return falha("negado", "politica_indisponivel", "Política da ferramenta indisponível.")
+    preparacao = Preparacao()
+    em_execucao = False
 
     try:
         async with asyncio.timeout(PRAZO_FERRAMENTA_SEGUNDOS):
-            conteudo = await entrada.rodar(validados, ctx)
+            if not meta.meta_catalogo:
+                if meta.cartao_proprio is CartaoProprio.SUBSTITUI:
+                    if ctx.sem_supervisao and not pode_sem_supervisao(
+                        nome, somente_leitura=meta.somente_leitura
+                    ):
+                        return falha("negado", "sem_supervisao", revisor.SEM_SUPERVISAO)
+                else:
+                    dados = chamada or Chamada(f"gateway:{uuid4()}")
+                    try:
+                        negada, preparacao = await conferir_acao(entrada, validados, ctx, dados)
+                    except (SQLAlchemyError, RedisError, OSError, RuntimeError) as erro:
+                        registro.warning(
+                            "Política indisponível para %s (%s)", nome, type(erro).__name__
+                        )
+                        return falha(
+                            "negado",
+                            "politica_indisponivel",
+                            "Política da ferramenta indisponível.",
+                        )
+                    if negada is not None:
+                        return falha("negado", "acao_negada", negada)
+
+            em_execucao = True
+            conteudo = await _rodar(entrada, validados, ctx, preparacao)
+    except ValidationError:
+        return falha("erro", "argumentos_invalidos", "Argumentos inválidos. Confira o esquema.")
     except ErroFerramenta as erro:
         return falha("erro", "erro_ferramenta", str(erro))
     except TimeoutError:
+        if not em_execucao:
+            return falha("negado", "politica_indisponivel", "Não deu tempo de verificar a ação.")
         resultado = falha("prazo", "prazo", "A ferramenta demorou demais.")
         if meta.politica is not Politica.LIVRE and not meta.meta_catalogo:
             resultado.efeito = "incerto"
         return resultado
 
     marcar_se_externo(nome, ctx)
-    return ResultadoFerramenta(
-        status="ok", conteudo=conteudo, duracao_ms=int((monotonic() - inicio) * 1_000)
-    )
+    duracao = int((monotonic() - inicio) * 1_000)
+    if isinstance(conteudo, ResultadoFerramenta):
+        return replace(conteudo, duracao_ms=duracao)
+    return ResultadoFerramenta(status="ok", conteudo=conteudo, duracao_ms=duracao)
+
+
+async def _rodar(
+    entrada: EntradaFerramenta,
+    argumentos: ArgumentosValidados,
+    ctx: ContextoFerramenta,
+    preparacao: Preparacao,
+) -> Any:
+    if preparacao.alvos is None:
+        return await entrada.rodar(argumentos, ctx)
+    from app.navegador.arvore.motor import ALVOS_AUTORIZADOS
+
+    token = ALVOS_AUTORIZADOS.set(preparacao.alvos)
+    try:
+        return await entrada.rodar(argumentos, ctx)
+    finally:
+        ALVOS_AUTORIZADOS.reset(token)

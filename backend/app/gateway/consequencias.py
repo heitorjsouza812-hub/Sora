@@ -7,7 +7,7 @@ import json
 import re
 import shlex
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -32,7 +32,7 @@ _LEXICO_SHELL = re.compile(r"[a-zA-Z0-9_./~:\- ]+")
 @dataclass(frozen=True, slots=True)
 class Preparacao:
     consequencia: Consequencia | None = None
-    alvos: dict[tuple[str, str], tuple[Any, dict[str, Any]]] | None = field(default=None)
+    alvos: dict[tuple[str, str], tuple[Any, dict[str, Any]]] | None = None
     examinada: bool = False
 
     def argumentos_do_cartao(self, argumentos: dict[str, Any]) -> dict[str, Any]:
@@ -54,29 +54,39 @@ def _palavras(texto: str) -> str:
 
 
 def consequencia_do_alvo(alvo: dict[str, Any], tecla: str | None = None) -> Consequencia | None:
+    papel = alvo.get("papel")
+    principal = tecla.split("+")[-1].lower() if tecla else None
+    if principal in {"delete", "backspace"}:
+        return "destrutivo" if papel in {"row", "treeitem", "option"} else None
+    botao = papel in {"button", "link", "menuitem", "menuitemcheckbox", "generic"}
+    if principal == "space" and not botao:
+        return None
+
+    formulario_post = alvo.get("metodo") == "post"
     nome = _palavras(str(alvo.get("nome") or ""))
     destino = _palavras(urlsplit(str(alvo.get("destino") or "")).path)
-    tem_controle = alvo.get("papel") in {"button", "link", "menuitem", "menuitemcheckbox"}
-    if tem_controle or alvo.get("metodo") == "post":
+    if botao or formulario_post:
         if _DESTRUTIVO.search(nome) or _DESTRUTIVO.search(destino):
             return "destrutivo"
-        if _FINANCEIRO.search(nome) or _FINANCEIRO.search(destino):
+        if _FINANCEIRO.search(nome) or (formulario_post and _FINANCEIRO.search(destino)):
             return "pagamento"
-        if _ENVIO.search(nome) or _ENVIO.search(destino):
+        if _ENVIO.search(nome) or (formulario_post and _ENVIO.search(destino)):
             return "envio"
-    if tecla and tecla.lower() == "delete" and alvo.get("papel") in {"row", "treeitem", "option"}:
-        return "destrutivo"
     return None
 
 
-def download_reconhecivel(comando: str) -> bool:
-    """Só permite leitura que o shell não consegue reinterpretar como outra operação."""
+def leitura_reconhecivel(comando: str) -> bool:
     if not _LEXICO_SHELL.fullmatch(comando):
         return False
-    partes = shlex.split(comando)
-    if len(partes) < 2:
-        return False
-    programa, *args = partes
+    programa, *argumentos = shlex.split(comando)
+    # Estes executáveis só leem arquivos do sandbox, mesmo quando o bot pede rede.
+    if programa in {"cat", "ls", "pwd", "wc", "head", "tail", "stat"}:
+        return True
+    return _download_de_um_endereco(programa, argumentos)
+
+
+def _download_de_um_endereco(programa: str, args: list[str]) -> bool:
+    """Só permite leitura que o shell não consegue reinterpretar como outra operação."""
     opcoes = {
         "curl": {
             "-f",
@@ -120,7 +130,7 @@ async def preparar_consequencia(
 ) -> Preparacao:
     if nome == "executar_comando":
         dados = _dados(argumentos)
-        if dados.get("com_internet") and not download_reconhecivel(dados["comando"]):
+        if dados.get("com_internet") and not leitura_reconhecivel(dados["comando"]):
             return Preparacao("rede", examinada=True)
         return Preparacao(examinada=True)
     if nome in _BROWSER:
