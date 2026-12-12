@@ -13,6 +13,7 @@ import { GanchoRotina } from '../rotinas/GanchoRotina';
 import { RepasseRotina } from '../rotinas/RepasseRotina';
 import { AprenderCorrecoes } from '../memoria/AprenderCorrecoes';
 import { AppsConectaveis } from './AppsConectaveis';
+import { FerramentasConector } from './FerramentasConector';
 
 /** Lista carregada de uma rota, com recarregar e erro. */
 function useLista<T>(carregar: () => Promise<T[]>, atualizarACada = 0) {
@@ -127,6 +128,16 @@ export function SecaoConectores() {
   const acao = useAcao(recarregar);
   const [nome, setNome] = useState(''); const [url, setUrl] = useState(''); const [chave, setChave] = useState(''); const [valor, setValor] = useState('');
   const [teste, setTeste] = useState<Record<string, string>>({});
+  // ?secao=conectores&conector=ID (vindo de uma rotina parada) já abre a lista de ferramentas daquele conector
+  const [doLink] = useState(() => typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('conector'));
+  const [aberto, setAberto] = useState<string | null>(doLink);
+  const [versaoFerramentas, setVersaoFerramentas] = useState(0);
+  // o link vale uma vez: sai da URL para a lista não reabrir sozinha ao voltar para esta aba
+  useEffect(() => {
+    if (!doLink) return;
+    const u = new URL(window.location.href); u.searchParams.delete('conector');
+    window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash);
+  }, [doLink]);
   const criar = async (ev: FormEvent) => {
     ev.preventDefault();
     const ok = await acao.rodar(() => pecas.criarConector({ nome: nome.trim(), url: url.trim(), ...(chave.trim() && valor ? { cabecalhos: { [chave.trim()]: valor } } : {}) }));
@@ -135,10 +146,11 @@ export function SecaoConectores() {
   const testar = (id: string) => void acao.rodar(async () => {
     const r = await pecas.testarConector(id);
     setTeste(t => ({ ...t, [id]: r.ok ? `Funcionou: ${r.ferramentas.length} ferramenta(s).` : `Falhou: ${r.erro ?? 'sem detalhe'}` }));
+    setVersaoFerramentas(v => v + 1); // o teste também confere a lista de ferramentas
   });
-  return <Secao titulo="Conectores" texto="Apps e servidores MCP que dão mais ferramentas aos bots. No servidor próprio, só endereços https públicos; os cabeçalhos (chaves de acesso) ficam guardados no servidor e nunca voltam para esta tela.">
+  return <Secao titulo="Conectores" texto="Apps e servidores que dão mais ferramentas aos bots. No servidor próprio, só endereços https públicos; os cabeçalhos (chaves de acesso) ficam guardados no servidor e nunca voltam para esta tela.">
     <AppsConectaveis aoConectar={() => void recarregar()} />
-    <h3 className="pc-subtitulo">Outro servidor MCP</h3>
+    <h3 className="pc-subtitulo">Outro servidor</h3>
     <form className="pc-form pc-form-coluna" onSubmit={ev => void criar(ev)}>
       <Input rotulo="Nome" value={nome} onChange={e => setNome(e.target.value)} maxLength={60} />
       <Input rotulo="Endereço (https)" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://servidor.exemplo.com/mcp" />
@@ -149,13 +161,16 @@ export function SecaoConectores() {
     <Erro texto={acao.erro || erro} />
     {itens === null ? <p role="status">Carregando conectores…</p> : !itens.length ? <p className="pc-vazio">Nenhum conector ainda.</p> :
       <ul className="pc-lista">{itens.map(c => <li key={c.id}>
-        <span><strong>{c.nome}</strong><p>{c.url}</p><small>{c.estado === 'ok' ? `Funcionando · ${c.n_ferramentas} ferramenta(s)` : c.estado === 'erro' ? `Com erro${c.ultimo_erro ? `: ${c.ultimo_erro}` : ''}` : 'Ainda não testado'}{c.tem_cabecalhos ? ' · com cabeçalhos' : ''}{!c.ativo ? ' · desligado' : ''}</small>
+        <span><strong>{c.nome}</strong><p>{c.url}</p><small>{c.estado === 'ok' ? `Funcionando · ${c.n_ferramentas} ferramenta(s)` : c.estado === 'erro' ? `Com erro${c.ultimo_erro ? `: ${c.ultimo_erro}` : ''}` : c.estado === 'indisponivel' ? `Fora do ar agora${c.ultimo_erro ? `: ${c.ultimo_erro}` : ''}` : 'Ainda não testado'}{c.n_sem_classificacao ? ` · ${c.n_sem_classificacao} ferramenta(s) sem revisão` : ''}{c.tem_cabecalhos ? ' · com cabeçalhos' : ''}{!c.ativo ? ' · desligado' : ''}</small>
+          {!!c.n_sem_classificacao && aberto !== c.id && <small><strong>As rotinas que usam este conector ficam paradas até você revisar as ferramentas.</strong></small>}
           {teste[c.id] && <small role="status">{teste[c.id]}</small>}</span>
         <span className="pc-acoes">
+          <Button tamanho="M" variante="secundario" aria-expanded={aberto === c.id} aria-controls={aberto === c.id ? `ferramentas-${c.id}` : undefined} onClick={() => setAberto(aberto === c.id ? null : c.id)}>{aberto === c.id ? 'Ocultar ferramentas' : 'Ferramentas'}</Button>
           <Button tamanho="M" variante="secundario" disabled={acao.ocupado} onClick={() => testar(c.id)}>Testar</Button>
           <Button tamanho="M" variante="secundario" disabled={acao.ocupado} onClick={() => void acao.rodar(() => pecas.alterarConector(c.id, !c.ativo))}>{c.ativo ? 'Desligar' : 'Ligar'}</Button>
           <Button tamanho="M" variante="perigo" disabled={acao.ocupado} onClick={() => void acao.rodar(() => pecas.apagarConector(c.id))}>Remover</Button>
-        </span></li>)}</ul>}
+        </span>
+        {aberto === c.id && <FerramentasConector conector={c} aoMudar={() => void recarregar()} versao={versaoFerramentas} focar={c.id === doLink} />}</li>)}</ul>}
   </Secao>;
 }
 
