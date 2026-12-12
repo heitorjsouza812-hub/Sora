@@ -27,7 +27,10 @@ from app.core.redacao import ocultar_argumentos_sensiveis, redigir
 from app.revisor.esquemas import AcaoProposta, AvaliacaoRevisor, Dano, DecisaoRevisor, Destino
 from app.sistema1.saida_json import SaidaInvalida, extrair_json
 
-PRAZO_PADRAO_SEGUNDOS = 5.0
+PRAZO_PADRAO_SEGUNDOS = 10.0
+"""Prazo de cada tentativa do juiz. Era 5 s: modelo que pensa antes de responder estourava e o
+cartão abria à toa (falha fechada). Configurável por ``SORA_PRAZO_JUIZ_S``."""
+VARIAVEL_PRAZO = "SORA_PRAZO_JUIZ_S"
 MAX_CARACTERES_PEDIDO = 400
 MAX_PEDIDOS = 5
 MAX_CARACTERES_ARGUMENTOS = 1_200
@@ -94,6 +97,17 @@ def bloqueio(motivo: str) -> AvaliacaoRevisor:
     )
 
 
+def prazo_do_juiz() -> float:
+    """``SORA_PRAZO_JUIZ_S`` (segundos, > 0) ou o padrão de 10 s; valor ilegível usa o padrão."""
+    import os
+
+    try:
+        valor = float(os.environ.get(VARIAVEL_PRAZO, "") or PRAZO_PADRAO_SEGUNDOS)
+    except ValueError:
+        return PRAZO_PADRAO_SEGUNDOS
+    return valor if valor > 0 else PRAZO_PADRAO_SEGUNDOS
+
+
 def interpretar_avaliacao(texto: str) -> AvaliacaoRevisor:
     """Lê o JSON do revisor. Qualquer problema vira BLOQUEAR."""
     try:
@@ -111,10 +125,12 @@ async def avaliar_acao(
     regras_bloqueio: Sequence[str] = (),
     *,
     segredos: Sequence[str] = (),
-    prazo_segundos: float = PRAZO_PADRAO_SEGUNDOS,
+    prazo_segundos: float | None = None,
     dormir: Any = None,
 ) -> AvaliacaoRevisor:
     """Roda o revisor com prazo. Prazo estourado ou erro do provedor → BLOQUEAR."""
+    if prazo_segundos is None:
+        prazo_segundos = prazo_do_juiz()
     prompt = montar_prompt_revisor(acao, pedidos_do_usuario, regras_bloqueio, segredos)
     try:
         # O prazo vale para CADA tentativa; o limite por minuto do plano espera o retry-after

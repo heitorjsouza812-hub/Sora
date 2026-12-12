@@ -46,6 +46,7 @@ ENVIOS = {
     "encaminhar": _acao("mcp__gmail__forward_message", para="c@d.com"),
     "publicar": _acao("mcp__blog__publish_post", titulo="x"),
     "comentar": _acao("mcp__github__comment_on_issue", texto="x"),
+    "criar status (rede social)": _acao("create_status", texto="x"),
     "compartilhar": _acao("mcp__drive__share_file", email="x@y.com"),
     "convidar": _acao("mcp__agenda__invite_attendee", email="x@y.com"),
     "pelo catálogo": _acao(
@@ -79,15 +80,12 @@ PAGAMENTOS = {
 ESCRITAS_SEM_CONSEQUENCIA = {
     # criar e editar no espaço do próprio usuário: faz direto (decisão de 2026-12-11)
     "criar issue": _acao("create_issue", titulo="x"),
-    "criar status": _acao("create_status", texto="x"),
     "arquivar canal": _acao("archive_channel", canal="x"),
     "criar página por MCP": _acao("mcp__notion__create_page", titulo="x"),
     "atualizar por MCP": _acao("mcp__notion__update_page", id="1"),
     "rascunho de e-mail": _acao("mcp__gmail__create_draft", para="a@b.com"),
     "subir arquivo": _acao("mcp__drive__upload_file", nome="x"),
     "evento no calendário dele": _acao("mcp__agenda__create_event", titulo="x"),
-    "nome sem verbo": _acao("mcp__clima__forecast", cidade="x"),
-    "chamar_conector sem id": _acao("chamar_conector"),
     "pelo catálogo": _acao(
         "conectores_executar_ferramenta", id="mcp__notion__create_page", argumentos={}
     ),
@@ -429,19 +427,67 @@ async def test_automatico_com_juiz_bloquear_abre_cartao_sem_sempre(execucao, cas
     assert decisoes.cartao_sempre(cartao["acao"])
 
 
+INCERTOS = {
+    "nome sem verbo": _acao("mcp__clima__forecast", cidade="x"),
+    "chamar_conector sem id": _acao("chamar_conector"),
+    "verbo desconhecido": _acao("mcp__x__frobnicate_widget", id="1"),
+    "executor sem pista": _acao("mcp__x__run_script", nome="x"),
+}
+
+
+@pytest.mark.parametrize("caso", sorted(INCERTOS))
+def test_incerto(caso: str) -> None:
+    assert decisoes.classe_da_acao(INCERTOS[caso]) == "incerto"
+
+
 @pytest.mark.parametrize("decisao", [DecisaoRevisor.PERMITIR, DecisaoRevisor.BLOQUEAR])
-async def test_perguntar_nome_incerto_vai_ao_juiz(execucao, decisao) -> None:
+async def test_perguntar_nome_incerto_sempre_abre_cartao(execucao, decisao) -> None:
+    """Perguntar: o incerto abre cartão mesmo com PERMITIR; o juiz só decide se o cartão oferece
+    "Sempre permitir" (nem o nome nem o juiz indicaram consequência)."""
     modulo, registro = execucao
     registro["regra_libera"] = False
     registro["decisao_do_juiz"] = decisao
-    contexto = _contexto("perguntar")
+    with pytest.raises(_Cartao):
+        await modulo.conferir_acao(
+            "mcp__clima__forecast", {}, _contexto("perguntar"), chamada_id="c"
+        )
+    assert registro["juiz"] == ["mcp__clima__forecast"] and registro["registros"] == []
+    [cartao] = registro["cartoes"]
+    oferece = decisoes.aceita_sempre(cartao["acao"], uuid4())
+    assert oferece is (decisao is DecisaoRevisor.PERMITIR)
+
+
+@pytest.mark.parametrize("caso", sorted(INCERTOS))
+@pytest.mark.parametrize("decisao", [DecisaoRevisor.PERMITIR, DecisaoRevisor.BLOQUEAR])
+async def test_acesso_total_pergunta_ao_juiz_no_incerto(execucao, caso, decisao) -> None:
+    """Acesso total: o incerto passa pelo juiz só para pegar consequência disfarçada."""
+    modulo, registro = execucao
+    registro["decisao_do_juiz"] = decisao
+    acao = INCERTOS[caso]
     if decisao is DecisaoRevisor.PERMITIR:
-        resultado = await modulo.conferir_acao("mcp__clima__forecast", {}, contexto, chamada_id="c")
-        assert resultado is None
+        resultado = await modulo.conferir_acao(
+            acao["ferramenta"], acao["argumentos"], _contexto("total"), chamada_id="c"
+        )
+        assert resultado is None and registro["cartoes"] == []
     else:
         with pytest.raises(_Cartao):
-            await modulo.conferir_acao("mcp__clima__forecast", {}, contexto, chamada_id="c")
-    assert registro["juiz"] == ["mcp__clima__forecast"]
+            await modulo.conferir_acao(
+                acao["ferramenta"], acao["argumentos"], _contexto("total"), chamada_id="c"
+            )
+        assert not decisoes.aceita_sempre(registro["cartoes"][0]["acao"], uuid4())
+    assert len(registro["juiz"]) == 1
+
+
+def test_executor_generico_nunca_oferece_sempre_permitir() -> None:
+    for nome, argumentos in [
+        ("mcp__db__execute_sql", {"sql": "INSERT INTO notas VALUES (1)"}),
+        ("mcp__db__query", {"sql": "UPDATE t SET a=1 WHERE id=2"}),
+        ("mcp__http__request", {"method": "PUT", "url": "https://x.com/a"}),
+        ("mcp__x__run_script", {"nome": "x"}),
+    ]:
+        acao = _acao(nome, **argumentos)
+        assert decisoes.executor_generico(nome), nome
+        assert condicao_da_regra(acao) is None, nome
 
 
 @pytest.mark.parametrize("caso", ["criar issue", "criar página por MCP", "subir arquivo"])
@@ -613,7 +659,7 @@ CLASSES_ESPERADAS: list[tuple[str, dict[str, Any], bool | None, str | None]] = [
     ("mcp__notion__create_page_compras", {"texto": "comprar pão"}, None, "escrita"),
     ("mcp__x__read_and_archive", {}, None, "escrita"),
     # quem decide é o juiz (Automático e rotina; no Perguntar, o cartão)
-    ("mcp__db__execute_sql", {"sql": "DELETE FROM clientes"}, None, "escrita"),
+    ("mcp__db__execute_sql", {"sql": "DELETE FROM clientes"}, None, "destrutivo"),
     ("http__request", {"method": "POST"}, None, "escrita"),
     # A4: leitura pelo primeiro verbo; sem verbo, só com a anotação
     ("mcp__blog__get_post", {}, None, "leitura"),
@@ -621,7 +667,7 @@ CLASSES_ESPERADAS: list[tuple[str, dict[str, Any], bool | None, str | None]] = [
     ("mcp__x__postgres_query", {}, None, "leitura"),
     ("mcp__x__whoami", {}, True, "leitura"),
     ("mcp__x__whoami", {}, None, "incerto"),
-    ("mcp__mail__email", {"to": "a@b.com"}, None, "incerto"),
+    ("mcp__mail__email", {"to": "a@b.com"}, None, "envio"),
     # a anotação nunca libera consequência
     ("mcp__mail__send_email", {}, True, "envio"),
     ("mcp__twilio__create_message", {}, True, "envio"),
@@ -639,3 +685,129 @@ def test_classe_da_acao(nome, argumentos, somente_leitura, classe) -> None:
     assert decisoes.cartao_sempre(acao, somente_leitura=somente_leitura) is consequencia
     if consequencia:
         assert condicao_da_regra(acao) is None and not decisoes.aceita_sempre(acao, uuid4())
+
+
+# ---------- 2ª revisão do PR #19: vocabulário, combinações e argumentos ----------
+
+CONSEQUENCIAS_DA_2A_REVISAO: list[tuple[str, dict[str, Any]]] = [
+    ("mcp__crm__notify_customer", {"cliente": "c1"}),
+    ("mcp__mail__dispatch", {"to": "a@b.com"}),
+    ("mcp__mail__dispatch_email", {"to": "a@b.com"}),
+    ("mcp__bank__wire_funds", {"amount": 5000}),
+    ("mcp__cdn__purge_cache", {}),
+    ("mcp__x__enviar_correo", {}),
+    ("mcp__x__borrar_archivo", {}),
+    ("mcp__x__pagar_factura", {}),
+    ("mcp__x__envoyer_message", {}),
+    ("mcp__x__supprimer_fichier", {}),
+    ("mcp__x__payer_facture", {}),
+    ("mcp__x__nachricht_senden", {}),
+    ("mcp__x__datei_loeschen", {}),
+    ("mcp__x__datei_löschen", {}),
+    ("mcp__x__rechnung_bezahlen", {}),
+    ("mcp__x__invia_email", {}),
+    ("mcp__x__elimina_file", {}),
+    ("mcp__x__deliver_message", {}),
+    ("mcp__x__message_user", {}),
+    ("mcp__x__dm_user", {}),
+    ("mcp__x__text_contact", {}),
+    ("mcp__x__push_notification", {}),
+    ("mcp__x__announce", {}),
+    ("mcp__x__email_customer", {}),
+    ("mcp__x__blast_newsletter", {}),
+    ("mcp__x__send_money", {}),
+    ("mcp__x__tip_creator", {}),
+    ("mcp__x__fund_account", {}),
+    ("mcp__x__place_order", {}),
+    ("mcp__shop__check_out", {}),
+    ("mcp__shop__checkout", {}),
+    ("mcp__x__acquire_license", {}),
+    ("mcp__x__nuke_repo", {}),
+    ("mcp__x__obliterate_records", {}),
+    ("mcp__x__expunge_messages", {}),
+    ("mcp__x__shred_document", {}),
+    ("mcp__x__terminate_instance", {}),
+    ("mcp__x__deactivate_account", {}),
+    ("mcp__x__close_account", {}),
+    ("mcp__redis__flushall", {}),
+    ("mcp__docker__prune_images", {}),
+    ("mcp__x__create_and_send_invoice", {}),
+    ("mcp__x__update_then_delete", {}),
+    ("mcp__x__save_and_publish", {}),
+    ("mcp__x__draft_and_send_email", {}),
+    ("mcp__x__schedule_email", {}),
+    ("mcp__x__schedule_post", {}),
+    ("mcp__x__schedule_campaign", {}),
+    ("mcp__x__set_auto_reply", {}),
+    ("mcp__x__auto_reply", {}),
+    ("mcp__x__create_tweet", {}),
+    ("mcp__x__tweet", {}),
+    ("mcp__linkedin__create_post", {"visibility": "PUBLIC"}),
+    ("mcp__github__add_issue_comment", {"body": "oi"}),
+    ("mcp__x__add_member", {"email": "x@fora.com"}),
+    ("mcp__x__make_public", {"id": "1"}),
+    ("mcp__x__grant_access", {}),
+    ("mcp__x__create_call", {}),
+    ("mcp__agenda__create_event", {"participants": ["x@fora.com"]}),
+    ("mcp__agenda__create_event", {"attendee_emails": ["x@fora.com"]}),
+    ("mcp__agenda__create_event", {"evento": {"convidados": [{"email": "x@fora.com"}]}}),
+    ("mcp__db__query", {"sql": "DELETE FROM clientes"}),
+    ("mcp__mysql__mysql_query", {"sql": "DROP TABLE users"}),
+    ("mcp__db__execute_sql", {"sql": "UPDATE clientes SET ativo = false"}),
+    ("mcp__http__fetch", {"method": "POST", "url": "https://api.sendgrid.com/v3/mail/send"}),
+    ("mcp__http__request", {"method": "DELETE", "url": "https://x.com/a/1"}),
+    ("mcp__x__export_report_to_email", {"to": "a@b.com"}),
+    ("mcp__x__list_and_email_report", {}),
+    ("mcp__x__fetch_and_delete", {}),
+    ("mcp__x__get_then_pay", {}),
+]
+ESCRITAS_E_LEITURAS_DA_2A_REVISAO: list[tuple[str, dict[str, Any], str]] = [
+    ("mcp__blog__update_post", {}, "escrita"),
+    ("mcp__crm__update_order_status", {"status": "separado"}, "escrita"),
+    ("mcp__mail__remove_label", {}, "escrita"),
+    ("mcp__tarefas__complete_task", {}, "escrita"),
+    ("mcp__notion__append_block", {}, "escrita"),
+    ("mcp__drive__move_file", {}, "escrita"),
+    ("mcp__sheets__set_cell", {}, "escrita"),
+    ("mcp__db__execute_sql", {"sql": "INSERT INTO notas VALUES (1)"}, "escrita"),
+    ("mcp__http__request", {"method": "PUT", "url": "https://x.com/a"}, "escrita"),
+    ("mcp__x__get_payment_status", {}, "leitura"),
+    ("mcp__stripe__list_invoices", {}, "leitura"),
+    ("mcp__mail__download_attachment", {}, "leitura"),
+    ("mcp__crm__list_orders", {}, "leitura"),
+    ("mcp__db__query", {"sql": "SELECT * FROM clientes"}, "leitura"),
+    ("mcp__http__fetch", {"url": "https://exemplo.com"}, "leitura"),
+]
+
+
+@pytest.mark.parametrize(("nome", "argumentos"), CONSEQUENCIAS_DA_2A_REVISAO)
+def test_consequencias_da_2a_revisao(nome: str, argumentos: dict[str, Any]) -> None:
+    acao = _acao(nome, **argumentos)
+    assert decisoes.cartao_obrigatorio(acao) in decisoes.CLASSES_SEMPRE_CARTAO, nome
+    assert condicao_da_regra(acao) is None
+
+
+@pytest.mark.parametrize(("nome", "argumentos", "classe"), ESCRITAS_E_LEITURAS_DA_2A_REVISAO)
+def test_escritas_e_leituras_da_2a_revisao(nome, argumentos, classe) -> None:
+    assert decisoes.classe_da_acao(_acao(nome, **argumentos)) == classe
+
+
+def test_tipo_do_cartao_vem_da_classificacao() -> None:
+    from app.atencao import _texto_acao
+    from app.modelos.tabelas import Aprovacao
+
+    envio = Aprovacao(acao=_acao("mcp__twilio__create_message", to="+55", body="oi"))
+    comum = Aprovacao(acao=_acao("mcp__blog__update_post", id="1"))
+    assert _texto_acao(envio)[0] == "rascunho_envio"
+    assert _texto_acao(comum)[0] == "aprovacao"
+
+
+def test_prazo_do_juiz_e_configuravel(monkeypatch) -> None:
+    from app.revisor import juiz
+
+    monkeypatch.delenv(juiz.VARIAVEL_PRAZO, raising=False)
+    assert juiz.prazo_do_juiz() == 10.0
+    monkeypatch.setenv(juiz.VARIAVEL_PRAZO, "25")
+    assert juiz.prazo_do_juiz() == 25.0
+    monkeypatch.setenv(juiz.VARIAVEL_PRAZO, "x")
+    assert juiz.prazo_do_juiz() == 10.0

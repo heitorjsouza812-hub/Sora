@@ -95,7 +95,7 @@ async def revisar_acao(
     from app.revisor.juiz import bloqueio
 
     if cartao_sempre(acao.model_dump(mode="json")):
-        return bloqueio("Envio para fora ou ação destrutiva: a decisão é sempre sua.")
+        return bloqueio("Envio, pagamento ou ação que apaga: a decisão é sempre sua.")
     if await regra_permite(sessao, usuario_id, agente_id, acao):
         return AvaliacaoRevisor(
             dano=Dano.NENHUM,

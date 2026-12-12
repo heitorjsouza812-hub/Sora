@@ -3,6 +3,23 @@
 Peças do Rakazo (``docs/referencias/rakazo.md``): ``politica.py`` diz *o que* pede aprovação e
 ``juiz.py`` roda o juiz rápido. Aqui elas se encontram na hora da chamada:
 
+Ferramenta **de conector/MCP** (decisão de 2026-12-11 e revisões do PR #19), pela classe de
+``decisoes.classe_da_acao``, avaliada antes de qualquer atalho:
+
+- leitura: roda em todos os modos e na rotina;
+- envio, pagamento e destrutivo: cartão sempre, sem "Sempre permitir" e de uso único; a rotina
+  recusa com aviso;
+- escrita comum (verbo de escrita conhecido): Perguntar abre cartão com "Sempre permitir";
+  Automático e rotina perguntam ao juiz; Acesso total faz direto;
+- incerto (nome sem verbo conhecido, executor sem pista): o juiz decide em todos os modos; no
+  Perguntar o cartão abre mesmo com PERMITIR.
+
+O juiz só endurece: PERMITIR faz direto (fora do Perguntar); BLOQUEAR, prazo ou erro é
+consequência disfarçada, que vira cartão sem "Sempre permitir" (marca ``consequencia_do_juiz``)
+ou recusa na rotina.
+
+Ferramenta **interna** da Sora, como antes:
+
 - ``livre``: roda;
 - ``cartao_fixo``: sempre abre o cartão (nem a regra "sempre permitir" dispensa);
 - ``revisor``: uma regra "sempre permitir" do usuário libera; senão o juiz decide, e qualquer
@@ -163,7 +180,9 @@ def acao_do_cartao(
 
 async def _cartao_existente(
     contexto: ContextoFerramenta, acao: dict[str, Any]
-) -> tuple[UUID, StatusAprovacao] | None:
+) -> tuple[UUID, StatusAprovacao, dict[str, Any]] | None:
+    """Cartão desta chamada: ``(id, status, ação gravada)``. A ação gravada pode ter a marca de
+    consequência do juiz, que vale ao retomar (uso único)."""
     async with abrir_sessao() as sessao:
         cartao = await sessao.scalar(
             select(Aprovacao)
@@ -180,7 +199,10 @@ async def _cartao_existente(
             .order_by(Aprovacao.expira_em.desc())
             .limit(1)
         )
-        return None if cartao is None else (cartao.id, cartao.status)
+        if cartao is None:
+            return None
+        gravada = cartao.acao if isinstance(cartao.acao, dict) else acao
+        return cartao.id, cartao.status, gravada
 
 
 async def _abrir_cartao(
@@ -379,6 +401,8 @@ async def conferir_acao(
         MARCA_CONSEQUENCIA_DO_JUIZ,
         bloqueio_absoluto,
         classe_da_acao,
+        executor_generico,
+        nome_real,
     )
     from app.revisor.juiz import avaliar_acao
 
@@ -442,12 +466,13 @@ async def conferir_acao(
         modo = "perguntar"
         if not contexto.sem_supervisao:
             modo = modo_efetivo(await modo_de_permissao(contexto), contexto)
-        consultar_juiz = True
         if externa and not sempre and not bloqueada:
-            if modo == "total":
+            perguntar = modo == "perguntar" and not contexto.sem_supervisao
+            if modo == "total" and classe == "escrita" and not contexto.sem_supervisao:
+                # escrita comum conhecida: o Acesso total faz direto, sem juiz
                 await anunciar_aprovacao_automatica(contexto, nome, modo, resumo, proposta)
                 return None
-            if modo == "perguntar" and not contexto.sem_supervisao:
+            if perguntar and not executor_generico(nome_real(proposta.model_dump(mode="json"))):
                 async with abrir_sessao() as sessao:
                     liberada = await regra_permite(
                         sessao, contexto.usuario_id, contexto.agente_id, proposta
@@ -455,24 +480,27 @@ async def conferir_acao(
                 if liberada:
                     await _registrar(contexto, proposta, resumo, None)
                     return None
-                # Perguntar: a escrita abre o cartão com "Sempre permitir", sem juiz; o nome
-                # incerto vai ao juiz como no Automático
-                consultar_juiz = classe == "incerto"
-            if consultar_juiz:
+            # Perguntar + escrita comum: cartão com "Sempre permitir", sem juiz. Nos outros
+            # casos o juiz confere se há consequência disfarçada.
+            if not (perguntar and classe == "escrita"):
                 veredito = await juiz()
-                if veredito.decisao is DecisaoRevisor.PERMITIR:
-                    if contexto.sem_supervisao or modo == "perguntar":
+                permitiu = veredito.decisao is DecisaoRevisor.PERMITIR
+                if permitiu and not perguntar:
+                    if contexto.sem_supervisao:
                         await _registrar(contexto, proposta, resumo, None)
                     else:
                         await anunciar_aprovacao_automatica(contexto, nome, modo, resumo, proposta)
                     return None
-                if contexto.sem_supervisao:
+                if not permitiu and contexto.sem_supervisao:
                     return SEM_SUPERVISAO  # consequência disfarçada na rotina: recusa com aviso
-                # BLOQUEAR, prazo ou erro: consequência disfarçada; cartão sem "Sempre permitir"
-                acao = {**acao, MARCA_CONSEQUENCIA_DO_JUIZ: True}
                 avaliacao = {"modelo_revisor": True, **veredito.model_dump(mode="json")}
-                dano = veredito.motivo or dano
                 quem_recebe = veredito.quem_recebe
+                if not permitiu:
+                    # BLOQUEAR, prazo ou erro: consequência disfarçada, sem "Sempre permitir"
+                    acao = {**acao, MARCA_CONSEQUENCIA_DO_JUIZ: True}
+                    dano = veredito.motivo or dano
+                # Perguntar + incerto com PERMITIR: o cartão abre mesmo assim, e o "Sempre
+                # permitir" só aparece porque nem o nome nem o juiz indicaram consequência
         else:
             if modo != "perguntar" and not externa:
                 from app.revisor.decisoes import aprova_sozinho
@@ -529,7 +557,8 @@ async def conferir_acao(
         aprovacao_id = await _abrir_cartao(contexto, acao, avaliacao, resumo, dano, quem_recebe)
         status = StatusAprovacao.PENDENTE
     else:
-        aprovacao_id, status = existente
+        # ao retomar ou repetir, vale a ação gravada no cartão (com a marca do juiz, se houver)
+        aprovacao_id, status, acao = existente
 
     if status is StatusAprovacao.PENDENTE:
         decisao = interrupt({"tipo": "aprovacao", "aprovacao_id": str(aprovacao_id)})
