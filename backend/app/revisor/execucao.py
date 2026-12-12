@@ -438,7 +438,7 @@ async def conferir_acao(
     externa = classe is not None
     obrigatorio = classe if classe in CLASSES_SEMPRE_CARTAO else None
     sempre = obrigatorio is not None
-    if externa:
+    if externa and not contexto.sem_supervisao:  # a rotina nunca abre cartão
         gravado = await _cartao_da_chamada(contexto, chamada_id)
         if gravado is not None:  # retomada ou repetição: vale o cartão, não a anotação de agora
             proposta = await _preparar_acao(nome, argumentos, contexto)
