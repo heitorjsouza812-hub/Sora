@@ -253,9 +253,7 @@ _SUFIXOS_DE_SUBSTANTIVO = frozenset(
 )  # fmt: skip
 """Palavra ambígua seguida de um destes é substantivo: ``email_finder``, ``order_lookup``,
 ``address_book_list``, ``text_to_speech``, ``acquire_lock``."""
-_DESTINOS_DE_ENVIO = frozenset(
-    {"email", "mail", "sms", "slack", "whatsapp", "telegram", "phone", "fax", "twitter"}
-)
+_DESTINOS_DE_ENVIO = frozenset({"email", "mail", "sms", "phone", "fax", "chat", "inbox", "whats"})
 """``export_report_to_email``: "to"/"para"/"via" + um destes é envio."""
 _PREPOSICOES = frozenset({"to", "para", "via"})
 
@@ -311,9 +309,8 @@ _VERBOS = _VERBOS_DE_LEITURA | _VERBOS_DE_CONSEQUENCIA | _VERBOS_DE_ESCRITA
 # executores genéricos: o que fazem está nos argumentos (SQL, consulta, HTTP, comando)
 _PALAVRAS_DE_CONSULTA = frozenset(
     {
-        "sql", "query", "queries", "statement", "mysql", "postgres", "postgresql", "sqlite",
-        "db", "database", "graphql", "gql", "mongo", "mongodb", "cypher", "neo4j", "redis",
-        "aggregate", "bigquery", "snowflake",
+        "sql", "query", "queries", "statement", "db", "database", "graphql", "gql",
+        "cypher", "aggregate", "warehouse",
     }
 )  # fmt: skip
 _PALAVRAS_DE_HTTP = frozenset({"http", "https", "request", "requests", "fetch", "curl", "webhook"})
@@ -345,15 +342,15 @@ _CONSULTA_ESCRITA = re.compile(
 )
 _CHAVES_DE_FILTRO = ("filter", "where", "query", "selector", "match")
 _CAMINHOS_DE_ENVIO = re.compile(
-    r"(sendgrid|mailgun|mailchimp|mandrill|postmark|sparkpost|resend\.com|brevo|sendinblue|"
-    r"twilio|vonage|nexmo|hooks\.slack\.com|slack\.com/api/chat|api\.telegram|"
-    r"discord(app)?\.com/api/webhooks|graph\.facebook\.com|whatsapp|ses\.|/smtp|"
-    r"/send|sendmessage|/mail|/email|/messages?\b|/sms|/notify|/invit|/share|/permissions)",
+    r"(mail|smtp|sms|message|notify|notification|webhook|hooks\.|/send|sendmessage|/chat|"
+    r"/invit|/share|/permissions|/broadcast|/publish|/post\b)",
     re.I,
 )
+"""Endereço (domínio ou caminho) que manda algo a alguém: serviço de e-mail, SMS, mensagem,
+gancho de outro sistema, convite, compartilhamento."""
 _CAMINHOS_DE_PAGAMENTO = re.compile(
-    r"(paypal|pagseguro|mercadopago|adyen|braintree|/payments?\b|/checkout|/charges?\b|"
-    r"/refunds?\b|/payouts?\b|/transfers?\b|/orders?\b|/subscriptions?\b|/invoices?\b)",
+    r"(pay|/checkout|/charges?\b|/refunds?\b|/payouts?\b|/transfers?\b|/orders?\b|"
+    r"/subscriptions?\b|/invoices?\b|/billing|/purchase)",
     re.I,
 )
 _METODOS_DE_LEITURA = frozenset({"get", "head", "options"})
@@ -391,7 +388,7 @@ def _separar_colado(palavra: str) -> list[str]:
 def _palavras_do_nome(nome: str) -> list[str]:
     """Palavras do nome, sem o prefixo ``mcp__<servidor>__`` e sem perder nenhuma parte.
 
-    ``mcp__gmail__sendEmail``, ``mcp__x__send__email``, ``send-email`` e ``sendemail`` →
+    ``mcp__email__sendEmail``, ``mcp__x__send__email``, ``send-email`` e ``sendemail`` →
     ``["send", "email"]``; ``chat.postMessage`` → ``["chat", "post", "message"]``;
     ``check_out`` → ``["checkout"]``.
     """
@@ -541,14 +538,13 @@ _SQL_COM_EFEITO = re.compile(
     re.I,
 )
 _COMANDO_DESTRUTIVO = re.compile(
-    r"(\brm\b|\brmdir\b|\bdel\b|\berase\b|\brd\b|remove-item|shutil\.rmtree|os\.remove|"
+    r"(\brm\b|\brmdir\b|\bdel\b|\berase\b|\brd\b|\bremove\b|rmtree|\.remove\(|"
     r"os\.unlink|\bunlink\b|\bshred\b|\bmkfs|\bformat\s+[a-z]:|\bdd\s+if=|\btruncate\b|"
-    r"\bdrop\s+(table|database|schema)\b|\bdelete\s+from\b|git\s+(reset\s+--hard|clean|push\s+--force))",
+    r"\bdrop\s+(table|database|schema)\b|\bdelete\s+from\b|\b(reset\s+--hard|clean\s+-[a-z]*f|push\s+(-f|--force)))",
     re.I,
 )
 _COMANDO_DE_ENVIO = re.compile(
-    r"(\bsendmail\b|\bmail\s+-s\b|\bmutt\b|\bswaks\b|curl\b.*(-X\s*POST|--data|-d\s)|"
-    r"\bsmtplib\b|requests\.post|send-mailmessage|invoke-restmethod\b.*-method\s+post)",
+    r"(\bmail\s+-s\b|\bsmtp|curl\b.*(-X\s*POST|--data|-d\s)|\.post\(|-method\s+post)",
     re.I,
 )
 _CONSULTA_SO_LEITURA = re.compile(
@@ -572,7 +568,7 @@ def _classe_do_executor(palavras: list[str], argumentos: dict[str, Any]) -> str:
 
     Nunca é leitura sem prova forte: HTTP GET/HEAD sem corpo para destino que não é de envio, ou
     SQL de uma instrução só de leitura (``_sql_so_de_leitura``), ou consulta de leitura pura
-    (GraphQL ``query``, Cypher ``MATCH … RETURN``, Mongo ``find``). O resto é consequência
+    (GraphQL ``query``, Cypher ``MATCH … RETURN``, ``find`` de banco de documentos). O resto é consequência
     quando os argumentos provam (``DELETE``, ``rm``, endereço de envio ou de pagamento) e, sem
     prova, ``incerto`` (o juiz decide). Nunca oferece "Sempre permitir".
     """
@@ -623,7 +619,7 @@ def _classe_do_executor(palavras: list[str], argumentos: dict[str, Any]) -> str:
         if all(_sql_so_de_leitura(t) for t in sqls) and not set(palavras) & _VERBOS_DE_EXECUTOR:
             return "leitura"
         return "incerto"
-    # consulta que não é SQL (GraphQL, Mongo, Cypher, Redis…)
+    # consulta que não é SQL (GraphQL, Cypher, banco de documentos, cache…)
     vazio = any(
         isinstance(argumentos.get(c), dict | str) and not argumentos.get(c)
         for c in _CHAVES_DE_FILTRO

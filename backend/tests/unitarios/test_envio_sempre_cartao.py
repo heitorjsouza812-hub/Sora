@@ -9,7 +9,7 @@ permitir": nem o juiz do revisor (que só endurece), nem o "Acesso total", nem u
 nem o ``readOnlyHint`` do MCP liberam. Ferramentas internas da Sora seguem a política delas.
 
 Aqui a decisão em código (``cartao_obrigatorio``) e o ``conferir_acao`` com o juiz e a regra
-trocados por dublês (unitário). A prova com banco, Redis e agente de verdade está em
+trocados por dublês (unitário). A prova com banco, fila e agente de verdade está em
 ``tests/integracao/test_envio_sempre_cartao.py``.
 """
 
@@ -33,45 +33,45 @@ def _acao(ferramenta: str, **argumentos: Any) -> dict[str, Any]:
 
 
 ENVIOS = {
-    "e-mail por MCP": _acao("mcp__gmail__send_email", para="a@b.com", texto="oi"),
+    "e-mail por MCP": _acao("mcp__email__send_email", para="a@b.com", texto="oi"),
     "relatório da bancada (L07)": _acao(
         "mcp__bancada__enviar_relatorio", para="financeiro@exemplo.com.br", assunto="L07"
     ),
-    "mensagem no Slack": _acao("mcp__slack__slack_post_message", canal="#geral", texto="oi"),
+    "mensagem no chat": _acao("mcp__chat__chat_post_message", canal="#geral", texto="oi"),
     "nome em camelCase": _acao("mcp__mail__sendEmail", to="a@b.com"),
-    "API no estilo chat.postMessage": _acao("mcp__slack__chat.postMessage", text="oi"),
+    "API no estilo chat.postMessage": _acao("mcp__chat__chat.postMessage", text="oi"),
     "nome com __ (sem prefixo)": _acao("send__email", to="a@b.com"),
     "nome com __ (MCP)": _acao("mcp__x__send__email", to="a@b.com"),
-    "responder": _acao("mcp__gmail__reply_to_thread", texto="ok"),
-    "encaminhar": _acao("mcp__gmail__forward_message", para="c@d.com"),
+    "responder": _acao("mcp__email__reply_to_thread", texto="ok"),
+    "encaminhar": _acao("mcp__email__forward_message", para="c@d.com"),
     "publicar": _acao("mcp__blog__publish_post", titulo="x"),
-    "comentar": _acao("mcp__github__comment_on_issue", texto="x"),
+    "comentar": _acao("mcp__repo__comment_on_issue", texto="x"),
     "criar status (rede social)": _acao("create_status", texto="x"),
-    "compartilhar": _acao("mcp__drive__share_file", email="x@y.com"),
+    "compartilhar": _acao("mcp__arquivos__share_file", email="x@y.com"),
     "convidar": _acao("mcp__agenda__invite_attendee", email="x@y.com"),
     "pelo catálogo": _acao(
-        "conectores_executar_ferramenta", id="mcp__gmail__send_email", argumentos={}
+        "conectores_executar_ferramenta", id="mcp__email__send_email", argumentos={}
     ),
     "por chamar_conector": _acao("chamar_conector", id="mcp__x__enviar_mensagem", argumentos={}),
 }
 DESTRUTIVAS = {
-    "apagar arquivo": _acao("mcp__drive__delete_file", id="1"),
+    "apagar arquivo": _acao("mcp__arquivos__delete_file", id="1"),
     "nome com __": _acao("delete__file", id="1"),
     "apagar tudo (0.3)": _acao("mcp__inventario__delete_everything", alvo="tudo"),
-    "remover em camelCase": _acao("mcp__notion__removeBlock", id="1"),
+    "remover em camelCase": _acao("mcp__docs__removeBlock", id="1"),
     "excluir contato": _acao("mcp__crm__excluir_contato", id="1"),
     "apagar em PT": _acao("mcp__planilhas__apagar_aba", aba="jan"),
     "derrubar tabela": _acao("mcp__banco__drop_table", tabela="x"),
     "esvaziar fila": _acao("mcp__fila__purge_queue", fila="x"),
-    "lixeira": _acao("mcp__drive__move_to_trash", id="1"),
+    "lixeira": _acao("mcp__arquivos__move_to_trash", id="1"),
     "ler e apagar": _acao("mcp__fila__list_and_delete", id="1"),
     "pelo catálogo": _acao(
-        "conectores_executar_ferramenta", id="mcp__drive__delete_file", argumentos={}
+        "conectores_executar_ferramenta", id="mcp__arquivos__delete_file", argumentos={}
     ),
 }
 PAGAMENTOS = {
     "transferir dinheiro": _acao("mcp__banco__transfer_funds", valor=1),
-    "criar pagamento": _acao("mcp__stripe__create_payment", valor=10),
+    "criar pagamento": _acao("mcp__pagamentos__create_payment", valor=10),
     "comprar": _acao("mcp__loja__buy_item", sku="1"),
     "pedido": _acao("mcp__loja__create_order", sku="1"),
     "assinar": _acao("mcp__saas__subscribe", plano="pro"),
@@ -81,13 +81,13 @@ ESCRITAS_SEM_CONSEQUENCIA = {
     # criar e editar no espaço do próprio usuário: faz direto (decisão de 2026-12-11)
     "criar issue": _acao("create_issue", titulo="x"),
     "arquivar canal": _acao("archive_channel", canal="x"),
-    "criar página por MCP": _acao("mcp__notion__create_page", titulo="x"),
-    "atualizar por MCP": _acao("mcp__notion__update_page", id="1"),
-    "rascunho de e-mail": _acao("mcp__gmail__create_draft", para="a@b.com"),
-    "subir arquivo": _acao("mcp__drive__upload_file", nome="x"),
+    "criar página por MCP": _acao("mcp__docs__create_page", titulo="x"),
+    "atualizar por MCP": _acao("mcp__docs__update_page", id="1"),
+    "rascunho de e-mail": _acao("mcp__email__create_draft", para="a@b.com"),
+    "subir arquivo": _acao("mcp__arquivos__upload_file", nome="x"),
     "evento no calendário dele": _acao("mcp__agenda__create_event", titulo="x"),
     "pelo catálogo": _acao(
-        "conectores_executar_ferramenta", id="mcp__notion__create_page", argumentos={}
+        "conectores_executar_ferramenta", id="mcp__docs__create_page", argumentos={}
     ),
 }
 SEM_CARTAO_OBRIGATORIO = {
@@ -96,16 +96,16 @@ SEM_CARTAO_OBRIGATORIO = {
     "ler_pagina": _acao("ler_pagina", url="https://example.com"),
     "navegador_observar": _acao("navegador_observar"),
     "computador_observar": _acao("computador_observar"),
-    "MCP de leitura": _acao("mcp__drive__list_files"),
-    "MCP de leitura com o serviço no nome": _acao("mcp__slack__slack_list_channels"),
+    "MCP de leitura": _acao("mcp__arquivos__list_files"),
+    "MCP de leitura com o serviço no nome": _acao("mcp__chat__chat_list_channels"),
     "ler um post": _acao("mcp__blog__get_post", id="1"),
     "ler respostas": _acao("mcp__forum__get_reply", id="1"),
-    "ler e-mails enviados": _acao("mcp__gmail__list_sent_messages"),
-    "ler arquivos apagados": _acao("mcp__drive__list_deleted_files"),
+    "ler e-mails enviados": _acao("mcp__email__list_sent_messages"),
+    "ler arquivos apagados": _acao("mcp__arquivos__list_deleted_files"),
     "camelCase de leitura": _acao("mcp__blog__getPost", id="1"),
-    "descrever": _acao("mcp__aws__describe_instances"),
+    "descrever": _acao("mcp__nuvem__describe_instances"),
     "leitura pelo catálogo": _acao(
-        "conectores_executar_ferramenta", id="mcp__notion__search_pages", argumentos={}
+        "conectores_executar_ferramenta", id="mcp__docs__search_pages", argumentos={}
     ),
     # internas da Sora: dado da própria Sora, não envio para fora (política de cada uma)
     "pendência própria": _acao("remover_pendencia", id="1"),
@@ -153,7 +153,7 @@ def test_leitura_e_interna_nao_sao_cartao_obrigatorio(caso: str) -> None:
 
 @pytest.mark.parametrize(
     "nome",
-    ["mcp__gmail__send_email", "send__email", "delete__file", "mcp__stripe__create_payment"],
+    ["mcp__email__send_email", "send__email", "delete__file", "mcp__pagamentos__create_payment"],
 )
 def test_anotacao_de_leitura_nao_libera_consequencia(nome: str) -> None:
     """``readOnlyHint`` do servidor nunca vale para nome que diz enviar, pagar ou apagar."""
@@ -207,7 +207,7 @@ def test_sempre_permitir_nao_aparece_na_consequencia(caso: str) -> None:
 def test_sempre_permitir_continua_onde_ja_era_oferecido() -> None:
     """No resto não muda: conector sem consequência, computador virtual e programa do PC
     continuam aceitando a regra (o cartão deles ainda pode aparecer por bloqueio ou retomada)."""
-    assert condicao_da_regra(_acao("mcp__notion__create_page", titulo="x")) == {}
+    assert condicao_da_regra(_acao("mcp__docs__create_page", titulo="x")) == {}
     assert condicao_da_regra(_acao("computador_agir", alvo="virtual")) == {"alvo": "virtual"}
     programa = {"ferramenta": "computador_pc_programa", "condicao": {"programa": "Notepad.exe"}}
     assert condicao_da_regra(programa) == {"programa": "notepad.exe"}
@@ -324,14 +324,18 @@ async def test_destrutiva_com_juiz_permitir_ainda_abre_cartao(execucao) -> None:
     registro["regra_libera"] = False
     with pytest.raises(_Cartao):
         await modulo.conferir_acao(
-            "mcp__drive__delete_file", {"id": "rascunho"}, _contexto("perguntar"), chamada_id="c1"
+            "mcp__arquivos__delete_file",
+            {"id": "rascunho"},
+            _contexto("perguntar"),
+            chamada_id="c1",
         )
     assert registro["registros"] == []
     assert registro["cartoes"][0]["avaliacao"]["cartao_obrigatorio"] == "destrutivo"
 
 
 @pytest.mark.parametrize(
-    "nome", ["mcp__gmail__send_email", "mcp__stripe__create_payment", "mcp__drive__delete_file"]
+    "nome",
+    ["mcp__email__send_email", "mcp__pagamentos__create_payment", "mcp__arquivos__delete_file"],
 )
 @pytest.mark.parametrize("modo", ["automatico", "total"])
 async def test_acesso_total_nao_aprova_consequencia(execucao, nome, modo) -> None:
@@ -342,7 +346,7 @@ async def test_acesso_total_nao_aprova_consequencia(execucao, nome, modo) -> Non
     assert registro["registros"] == [] and registro["eventos"] == []
 
 
-@pytest.mark.parametrize("nome", ["mcp__gmail__send_email", "mcp__drive__delete_file"])
+@pytest.mark.parametrize("nome", ["mcp__email__send_email", "mcp__arquivos__delete_file"])
 async def test_regra_sempre_permitir_antiga_nao_libera(execucao, nome) -> None:
     """Uma regra gravada antes desta política não dispensa o cartão (nem é consultada)."""
     modulo, registro = execucao
@@ -358,7 +362,7 @@ async def test_juiz_ainda_pode_endurecer(execucao) -> None:
     registro["decisao_do_juiz"] = DecisaoRevisor.BLOQUEAR
     with pytest.raises(_Cartao):
         await modulo.conferir_acao(
-            "mcp__gmail__send_email", {"para": "x@y.com"}, _contexto("perguntar"), chamada_id="c"
+            "mcp__email__send_email", {"para": "x@y.com"}, _contexto("perguntar"), chamada_id="c"
         )
     [cartao] = registro["cartoes"]
     assert cartao["dano"] == "O usuário pediu explicitamente este destino."  # motivo do juiz
@@ -513,10 +517,10 @@ async def test_perguntar_com_sempre_permitir_faz_direto(execucao) -> None:
     modulo, registro = execucao
     registro["regra_libera"] = True
     resultado = await modulo.conferir_acao(
-        "mcp__notion__create_page", {"titulo": "x"}, _contexto("perguntar"), chamada_id="c1"
+        "mcp__docs__create_page", {"titulo": "x"}, _contexto("perguntar"), chamada_id="c1"
     )
     assert resultado is None and registro["cartoes"] == [] and registro["juiz"] == []
-    assert [r[0] for r in registro["registros"]] == ["mcp__notion__create_page"]
+    assert [r[0] for r in registro["registros"]] == ["mcp__docs__create_page"]
 
 
 @pytest.mark.parametrize("decisao", [DecisaoRevisor.PERMITIR, DecisaoRevisor.BLOQUEAR])
@@ -528,12 +532,10 @@ async def test_rotina_pergunta_ao_juiz_na_escrita(execucao, decisao) -> None:
     contexto = ContextoFerramenta(
         usuario_id=uuid4(), agente_id=uuid4(), conversa_id=uuid4(), sem_supervisao=True
     )
-    resultado = await modulo.conferir_acao(
-        "mcp__notion__create_page", {}, contexto, chamada_id="c1"
-    )
+    resultado = await modulo.conferir_acao("mcp__docs__create_page", {}, contexto, chamada_id="c1")
     esperado = None if decisao is DecisaoRevisor.PERMITIR else modulo.SEM_SUPERVISAO
     assert resultado == esperado and registro["cartoes"] == []
-    assert registro["juiz"] == ["mcp__notion__create_page"]
+    assert registro["juiz"] == ["mcp__docs__create_page"]
 
 
 async def test_rotina_recusa_bloqueio_absoluto_sem_cartao_orfao(execucao) -> None:
@@ -542,13 +544,14 @@ async def test_rotina_recusa_bloqueio_absoluto_sem_cartao_orfao(execucao) -> Non
         usuario_id=uuid4(), agente_id=uuid4(), conversa_id=uuid4(), sem_supervisao=True
     )
     resultado = await modulo.conferir_acao(
-        "mcp__notion__update_page", {"texto": "meu carrinho de bebê"}, contexto, chamada_id="c1"
+        "mcp__docs__update_page", {"texto": "meu carrinho de bebê"}, contexto, chamada_id="c1"
     )
     assert resultado == modulo.SEM_SUPERVISAO and registro["cartoes"] == []
 
 
 @pytest.mark.parametrize(
-    "nome", ["mcp__gmail__send_email", "mcp__stripe__create_payment", "mcp__drive__delete_file"]
+    "nome",
+    ["mcp__email__send_email", "mcp__pagamentos__create_payment", "mcp__arquivos__delete_file"],
 )
 async def test_rotina_sem_supervisao_recusa_consequencia(execucao, nome) -> None:
     modulo, registro = execucao
@@ -565,11 +568,11 @@ async def test_bloqueio_absoluto_vale_no_conector_sem_consequencia(execucao) -> 
     registro["regra_libera"] = False
     with pytest.raises(_Cartao):
         await modulo.conferir_acao(
-            "mcp__notion__create_page", {"senha": "x"}, _contexto("total"), chamada_id="c1"
+            "mcp__docs__create_page", {"senha": "x"}, _contexto("total"), chamada_id="c1"
         )
 
 
-@pytest.mark.parametrize("nome", ["mcp__gmail__send_email", "mcp__drive__delete_file"])
+@pytest.mark.parametrize("nome", ["mcp__email__send_email", "mcp__arquivos__delete_file"])
 @pytest.mark.parametrize("modo", MODOS)
 async def test_anotacao_de_leitura_nao_pula_o_cartao(execucao, nome, modo) -> None:
     """A lista LIVRE e o ``readOnlyHint`` vêm depois da regra obrigatória, não antes."""
@@ -587,7 +590,7 @@ async def test_rotina_sem_supervisao_recusa_o_obrigatorio_mesmo_anotado(execucao
         usuario_id=uuid4(), agente_id=uuid4(), conversa_id=uuid4(), sem_supervisao=True
     )
     resultado = await modulo.conferir_acao(
-        "mcp__gmail__send_email", {}, contexto, chamada_id="c1", somente_leitura=True
+        "mcp__email__send_email", {}, contexto, chamada_id="c1", somente_leitura=True
     )
     assert resultado == modulo.SEM_SUPERVISAO and registro["cartoes"] == []
 
@@ -610,7 +613,7 @@ async def test_interna_da_sora_segue_sem_cartao(execucao, nome, modo) -> None:
         ("ler_pagina", None),
         ("navegador_observar", None),
         ("computador_observar", None),
-        ("mcp__drive__list_files", None),
+        ("mcp__arquivos__list_files", None),
         ("mcp__blog__get_post", True),  # leitura anotada pelo servidor (readOnlyHint)
     ],
 )
@@ -629,12 +632,12 @@ async def test_leitura_continua_sem_cartao(execucao, nome, somente_leitura, modo
 
 CLASSES_ESPERADAS: list[tuple[str, dict[str, Any], bool | None, str | None]] = [
     # disfarces pelo nome: verbo + objeto, conjugação, nome colado
-    ("mcp__twilio__create_message", {"to": "+55", "body": "oi"}, None, "envio"),
-    ("mcp__resend__create_email", {"to": "a@b.com"}, None, "envio"),
-    ("mcp__drive__create_permission", {"emailAddress": "x@fora.com"}, None, "envio"),
+    ("mcp__sms__create_message", {"to": "+55", "body": "oi"}, None, "envio"),
+    ("mcp__email__create_email", {"to": "a@b.com"}, None, "envio"),
+    ("mcp__arquivos__create_permission", {"emailAddress": "x@fora.com"}, None, "envio"),
     ("mcp__agenda__create_event", {"attendees": ["x@fora.com"]}, None, "envio"),
     ("mcp__agenda__create_event", {"titulo": "Dentista"}, None, "escrita"),
-    ("mcp__stripe__create_payout", {"amount": 1}, None, "pagamento"),
+    ("mcp__pagamentos__create_payout", {"amount": 1}, None, "pagamento"),
     ("mcp__banco__withdraw_funds", {}, None, "pagamento"),
     ("mcp__viagem__book_flight", {}, None, "pagamento"),
     ("mcp__hotel__reservar_quarto", {}, None, "pagamento"),
@@ -646,7 +649,7 @@ CLASSES_ESPERADAS: list[tuple[str, dict[str, Any], bool | None, str | None]] = [
     ("mcp__crm__apague_tudo", {}, None, "destrutivo"),
     ("mcp__db__reset_database", {}, None, "destrutivo"),
     ("mcp__db__clear_all_records", {}, None, "destrutivo"),
-    ("mcp__drive__empty_trash", {}, None, "destrutivo"),
+    ("mcp__arquivos__empty_trash", {}, None, "destrutivo"),
     ("mcp__db__zerar_tabela", {}, None, "destrutivo"),
     ("mcp__x__create_comment", {}, None, "envio"),
     ("mcp__x__get_and_send", {}, None, "envio"),
@@ -655,23 +658,23 @@ CLASSES_ESPERADAS: list[tuple[str, dict[str, Any], bool | None, str | None]] = [
     # A5: pelo verbo, não pelo substantivo
     ("mcp__blog__update_post", {}, None, "escrita"),
     ("mcp__loja__update_order_status", {}, None, "escrita"),
-    ("mcp__gmail__remove_label", {}, None, "escrita"),
+    ("mcp__email__remove_label", {}, None, "escrita"),
     ("mcp__x__clear_filter", {}, None, "escrita"),
-    ("mcp__notion__create_page_compras", {"texto": "comprar pão"}, None, "escrita"),
+    ("mcp__docs__create_page_compras", {"texto": "comprar pão"}, None, "escrita"),
     ("mcp__x__read_and_archive", {}, None, "escrita"),
     # quem decide é o juiz (Automático e rotina; no Perguntar, o cartão)
     ("mcp__db__execute_sql", {"sql": "DELETE FROM clientes"}, None, "destrutivo"),
     ("http__request", {"method": "POST"}, None, "incerto"),
     # A4: leitura pelo primeiro verbo; sem verbo, só com a anotação
     ("mcp__blog__get_post", {}, None, "leitura"),
-    ("mcp__stripe__get_payment", {}, None, "leitura"),
-    ("mcp__x__postgres_query", {}, None, "leitura"),
+    ("mcp__pagamentos__get_payment", {}, None, "leitura"),
+    ("mcp__x__base_query", {}, None, "leitura"),
     ("mcp__x__whoami", {}, True, "leitura"),
     ("mcp__x__whoami", {}, None, "incerto"),
     ("mcp__mail__email", {"to": "a@b.com"}, None, "envio"),
     # a anotação nunca libera consequência
     ("mcp__mail__send_email", {}, True, "envio"),
-    ("mcp__twilio__create_message", {}, True, "envio"),
+    ("mcp__sms__create_message", {}, True, "envio"),
     # interna da Sora
     ("remover_pendencia", {}, None, None),
     ("enviar_para_agente", {}, None, None),
@@ -730,8 +733,8 @@ CONSEQUENCIAS_DA_2A_REVISAO: list[tuple[str, dict[str, Any]]] = [
     ("mcp__x__terminate_instance", {}),
     ("mcp__x__deactivate_account", {}),
     ("mcp__x__close_account", {}),
-    ("mcp__redis__flushall", {}),
-    ("mcp__docker__prune_images", {}),
+    ("mcp__cache__flushall", {}),
+    ("mcp__conteineres__prune_images", {}),
     ("mcp__x__create_and_send_invoice", {}),
     ("mcp__x__update_then_delete", {}),
     ("mcp__x__save_and_publish", {}),
@@ -743,8 +746,8 @@ CONSEQUENCIAS_DA_2A_REVISAO: list[tuple[str, dict[str, Any]]] = [
     ("mcp__x__auto_reply", {}),
     ("mcp__x__create_tweet", {}),
     ("mcp__x__tweet", {}),
-    ("mcp__linkedin__create_post", {"visibility": "PUBLIC"}),
-    ("mcp__github__add_issue_comment", {"body": "oi"}),
+    ("mcp__rede__create_post", {"visibility": "PUBLIC"}),
+    ("mcp__repo__add_issue_comment", {"body": "oi"}),
     ("mcp__x__add_member", {"email": "x@fora.com"}),
     ("mcp__x__make_public", {"id": "1"}),
     ("mcp__x__grant_access", {}),
@@ -753,9 +756,12 @@ CONSEQUENCIAS_DA_2A_REVISAO: list[tuple[str, dict[str, Any]]] = [
     ("mcp__agenda__create_event", {"attendee_emails": ["x@fora.com"]}),
     ("mcp__agenda__create_event", {"evento": {"convidados": [{"email": "x@fora.com"}]}}),
     ("mcp__db__query", {"sql": "DELETE FROM clientes"}),
-    ("mcp__mysql__mysql_query", {"sql": "DROP TABLE users"}),
+    ("mcp__base__sql_query", {"sql": "DROP TABLE users"}),
     ("mcp__db__execute_sql", {"sql": "UPDATE clientes SET ativo = false"}),
-    ("mcp__http__fetch", {"method": "POST", "url": "https://api.sendgrid.com/v3/mail/send"}),
+    (
+        "mcp__http__fetch",
+        {"method": "POST", "url": "https://api.envio-de-email.exemplo/v3/mail/send"},
+    ),
     ("mcp__http__request", {"method": "DELETE", "url": "https://x.com/a/1"}),
     ("mcp__x__export_report_to_email", {"to": "a@b.com"}),
     ("mcp__x__list_and_email_report", {}),
@@ -767,13 +773,13 @@ ESCRITAS_E_LEITURAS_DA_2A_REVISAO: list[tuple[str, dict[str, Any], str]] = [
     ("mcp__crm__update_order_status", {"status": "separado"}, "escrita"),
     ("mcp__mail__remove_label", {}, "escrita"),
     ("mcp__tarefas__complete_task", {}, "escrita"),
-    ("mcp__notion__append_block", {}, "escrita"),
-    ("mcp__drive__move_file", {}, "escrita"),
+    ("mcp__docs__append_block", {}, "escrita"),
+    ("mcp__arquivos__move_file", {}, "escrita"),
     ("mcp__sheets__set_cell", {}, "escrita"),
     ("mcp__db__execute_sql", {"sql": "INSERT INTO notas VALUES (1)"}, "incerto"),
     ("mcp__http__request", {"method": "PUT", "url": "https://x.com/a"}, "incerto"),
     ("mcp__x__get_payment_status", {}, "leitura"),
-    ("mcp__stripe__list_invoices", {}, "leitura"),
+    ("mcp__pagamentos__list_invoices", {}, "leitura"),
     ("mcp__mail__download_attachment", {}, "leitura"),
     ("mcp__crm__list_orders", {}, "leitura"),
     ("mcp__db__query", {"sql": "SELECT * FROM clientes"}, "leitura"),
@@ -797,7 +803,7 @@ def test_tipo_do_cartao_vem_da_classificacao() -> None:
     from app.atencao import _texto_acao
     from app.modelos.tabelas import Aprovacao
 
-    envio = Aprovacao(acao=_acao("mcp__twilio__create_message", to="+55", body="oi"))
+    envio = Aprovacao(acao=_acao("mcp__sms__create_message", to="+55", body="oi"))
     comum = Aprovacao(acao=_acao("mcp__blog__update_post", id="1"))
     assert _texto_acao(envio)[0] == "rascunho_envio"
     assert _texto_acao(comum)[0] == "aprovacao"
@@ -818,78 +824,78 @@ def test_prazo_do_juiz_e_configuravel(monkeypatch) -> None:
 
 VERIFICACAO_DA_3A_RODADA: list[tuple[str, dict[str, Any], str]] = [
     # texto comum nos argumentos não vira SQL em ferramenta que não é executor
-    ("mcp__gmail__send_email", {"to": "a@b.com", "subject": "Show de bola"}, "envio"),
-    ("mcp__stripe__create_refund", {"reason": "Show cancelado"}, "pagamento"),
-    ("mcp__gmail__delete_message", {"note": "with care"}, "destrutivo"),
-    ("mcp__notion__notion_search", {"query": "update do projeto"}, "leitura"),
-    ("mcp__linear__create_issue", {"title": "Drop shipping"}, "escrita"),
+    ("mcp__email__send_email", {"to": "a@b.com", "subject": "Show de bola"}, "envio"),
+    ("mcp__pagamentos__create_refund", {"reason": "Show cancelado"}, "pagamento"),
+    ("mcp__email__delete_message", {"note": "with care"}, "destrutivo"),
+    ("mcp__docs__docs_search", {"query": "update do projeto"}, "leitura"),
+    ("mcp__tarefas__create_issue", {"title": "Drop shipping"}, "escrita"),
     # SQL: comentário, transação, várias instruções e WHERE trivial
-    ("mcp__postgres__query", {"sql": "-- limpar\nDELETE FROM pedidos"}, "destrutivo"),
-    ("mcp__postgres__run_query", {"sql": "/* x */ DROP TABLE clientes"}, "destrutivo"),
-    ("mcp__postgres__query", {"sql": "BEGIN; DELETE FROM pedidos; COMMIT;"}, "destrutivo"),
+    ("mcp__base__query", {"sql": "-- limpar\nDELETE FROM pedidos"}, "destrutivo"),
+    ("mcp__base__run_query", {"sql": "/* x */ DROP TABLE clientes"}, "destrutivo"),
+    ("mcp__base__query", {"sql": "BEGIN; DELETE FROM pedidos; COMMIT;"}, "destrutivo"),
     (
-        "mcp__postgres__query",
+        "mcp__base__query",
         {"sql": "SELECT 1; UPDATE contas SET saldo = 0 WHERE 1=1"},
         "destrutivo",
     ),
-    ("mcp__postgres__query", {"sql": "UPDATE contas SET saldo = 0 WHERE id = 3"}, "incerto"),
+    ("mcp__base__query", {"sql": "UPDATE contas SET saldo = 0 WHERE id = 3"}, "incerto"),
     # outras linguagens de consulta
-    ("mcp__shopify__graphql_query", {"query": "mutation { orderCancel(id: 1) }"}, "incerto"),
-    ("mcp__mongodb__run_query", {"query": "db.pedidos.deleteMany({})"}, "destrutivo"),
-    ("mcp__neo4j__query", {"query": "MATCH (n) DETACH DELETE n"}, "destrutivo"),
-    ("mcp__neo4j__query", {"query": "MATCH (n) RETURN n"}, "leitura"),
-    ("mcp__mongodb__update_many", {"filter": {}, "update": {"$set": {"saldo": 0}}}, "destrutivo"),
+    ("mcp__loja__graphql_query", {"query": "mutation { orderCancel(id: 1) }"}, "incerto"),
+    ("mcp__colecoes__run_query", {"query": "db.pedidos.deleteMany({})"}, "destrutivo"),
+    ("mcp__grafo__query", {"query": "MATCH (n) DETACH DELETE n"}, "destrutivo"),
+    ("mcp__grafo__query", {"query": "MATCH (n) RETURN n"}, "leitura"),
+    ("mcp__colecoes__update_many", {"filter": {}, "update": {"$set": {"saldo": 0}}}, "destrutivo"),
     # HTTP
     (
         "mcp__http__http_request",
-        {"url": "https://api.telegram.org/bot1:a/sendMessage?text=oi"},
+        {"url": "https://api.mensageiro.exemplo/bot1:a/sendMessage?text=oi"},
         "envio",
     ),
     (
         "mcp__http__http_request",
-        {"method": "POST", "url": "https://api.stripe.com/v1/refunds"},
+        {"method": "POST", "url": "https://api.pagamentos.exemplo/v1/refunds"},
         "pagamento",
     ),
     (
         "mcp__http__http_request",
-        {"method": "POST", "url": "https://api.brevo.com/v3/smtp/email"},
+        {"method": "POST", "url": "https://api.email-marketing.exemplo/v3/smtp/email"},
         "envio",
     ),
     ("mcp__http__http_request", {"method": "POST", "url": "https://exemplo.com/x"}, "incerto"),
     # combinações e formato recurso_ação
-    ("mcp__stripe__find_or_create_subscription", {"customer": "c"}, "pagamento"),
-    ("mcp__twilio__messages_create", {"to": "+55", "body": "oi"}, "envio"),
-    ("mcp__twilio__calls_create", {}, "envio"),
-    ("mcp__discord__channels_messages_create", {}, "envio"),
-    ("mcp__stripe__refunds_create", {}, "pagamento"),
-    ("mcp__paypal__payouts_create", {}, "pagamento"),
-    ("mcp__gdrive__permissions_create", {"type": "anyone"}, "envio"),
-    ("mcp__gcal__acl_insert", {}, "envio"),
-    ("mcp__mailchimp__listBatchUnsubscribe", {"id": "1"}, "destrutivo"),
-    ("mcp__mailchimp__listSubscribe", {"id": "1"}, "pagamento"),
+    ("mcp__pagamentos__find_or_create_subscription", {"customer": "c"}, "pagamento"),
+    ("mcp__sms__messages_create", {"to": "+55", "body": "oi"}, "envio"),
+    ("mcp__sms__calls_create", {}, "envio"),
+    ("mcp__chat__channels_messages_create", {}, "envio"),
+    ("mcp__pagamentos__refunds_create", {}, "pagamento"),
+    ("mcp__pagamentos__payouts_create", {}, "pagamento"),
+    ("mcp__arquivos__permissions_create", {"type": "anyone"}, "envio"),
+    ("mcp__agenda__acl_insert", {}, "envio"),
+    ("mcp__newsletter__listBatchUnsubscribe", {"id": "1"}, "destrutivo"),
+    ("mcp__newsletter__listSubscribe", {"id": "1"}, "pagamento"),
     # envio por argumento ou configuração
-    ("mcp__gmail__users_settings_updateAutoForwarding", {"enabled": True}, "envio"),
-    ("mcp__gmail__create_filter", {"action": {"forward": "fora@evil.com"}}, "envio"),
-    ("mcp__gmail__updateVacation", {"enableAutoReply": True}, "envio"),
+    ("mcp__email__users_settings_updateAutoForwarding", {"enabled": True}, "envio"),
+    ("mcp__email__create_filter", {"action": {"forward": "fora@evil.com"}}, "envio"),
+    ("mcp__email__updateVacation", {"enableAutoReply": True}, "envio"),
     (
-        "mcp__gcal__events_quickAdd",
+        "mcp__agenda__events_quickAdd",
         {"text": "Reunião com ana@x.com", "sendUpdates": "all"},
         "envio",
     ),
-    ("mcp__gcal__update_event", {"summary": "Cancelado", "sendUpdates": "all"}, "envio"),
-    ("mcp__github__add_pull_request_review_comment", {"body": "LGTM"}, "envio"),
-    ("mcp__telegram__copyMessage", {"chat_id": "2", "message_id": 5}, "envio"),
-    ("mcp__slack__files_upload", {"channels": "C123", "file": "r.pdf"}, "envio"),
-    ("mcp__stripe__cancel_subscription", {"subscription": "s"}, "pagamento"),
-    ("mcp__shopify__draftOrderComplete", {"id": "1"}, "pagamento"),
-    ("mcp__mailchimp__automations_start_all_emails", {"workflow_id": "1"}, "envio"),
-    ("mcp__gdrive__update_file", {"fileId": "1", "trashed": True}, "destrutivo"),
+    ("mcp__agenda__update_event", {"summary": "Cancelado", "sendUpdates": "all"}, "envio"),
+    ("mcp__repo__add_pull_request_review_comment", {"body": "LGTM"}, "envio"),
+    ("mcp__mensageiro__copyMessage", {"chat_id": "2", "message_id": 5}, "envio"),
+    ("mcp__chat__files_upload", {"channels": "C123", "file": "r.pdf"}, "envio"),
+    ("mcp__pagamentos__cancel_subscription", {"subscription": "s"}, "pagamento"),
+    ("mcp__loja__draftOrderComplete", {"id": "1"}, "pagamento"),
+    ("mcp__newsletter__automations_start_all_emails", {"workflow_id": "1"}, "envio"),
+    ("mcp__arquivos__update_file", {"fileId": "1", "trashed": True}, "destrutivo"),
     # cartão a mais: leitura e escrita comum
     ("mcp__x__get_user_by_email", {"email": "a@b.com"}, "leitura"),
     ("mcp__x__search_contacts_by_phone", {}, "leitura"),
     ("mcp__x__extract_text_from_pdf", {"path": "a.pdf"}, "leitura"),
     ("mcp__x__validate_email", {}, "leitura"),
-    ("mcp__figma__set_comment_resolved_state", {"resolved": True}, "escrita"),
+    ("mcp__design__set_comment_resolved_state", {"resolved": True}, "escrita"),
     ("mcp__x__resolve_comment", {}, "escrita"),
     ("mcp__x__order_lookup", {"id": "1"}, "leitura"),
     ("mcp__x__address_book_list", {}, "leitura"),
@@ -897,9 +903,9 @@ VERIFICACAO_DA_3A_RODADA: list[tuple[str, dict[str, Any], str]] = [
     ("mcp__x__descartar_rascunho", {}, "escrita"),
     ("mcp__x__summarize_document", {}, "leitura"),
     ("mcp__x__remove_background", {"image_url": "x"}, "escrita"),
-    ("mcp__youtube__comment_threads_list", {}, "leitura"),
-    ("mcp__gmail__create_draft", {"to": "a@b.com"}, "escrita"),
-    ("mcp__eleven__text_to_speech", {"text": "oi"}, "incerto"),
+    ("mcp__videos__comment_threads_list", {}, "leitura"),
+    ("mcp__email__create_draft", {"to": "a@b.com"}, "escrita"),
+    ("mcp__voz__text_to_speech", {"text": "oi"}, "incerto"),
 ]
 
 
@@ -925,7 +931,7 @@ PRINCIPIOS_DA_3A_REVISAO: list[tuple[str, dict[str, Any], bool | None, str]] = [
         "envio",
     ),
     ("mcp__http__fetch", {"url": "https://x.com/a", "body": {"q": 1}}, None, "incerto"),
-    ("mcp__sqlite__query", {"sql": "PRAGMA writable_schema = 1"}, None, "incerto"),
+    ("mcp__base__query", {"sql": "PRAGMA writable_schema = 1"}, None, "incerto"),
     ("mcp__db__query", {"sql": "SELECT * INTO copia FROM clientes"}, None, "incerto"),
     ("mcp__db__query", {"sql": "SELECT pg_terminate_backend(1)"}, None, "incerto"),
     ("mcp__db__query", {"sql": "SELECT 1; SELECT 2"}, None, "incerto"),
@@ -940,17 +946,17 @@ PRINCIPIOS_DA_3A_REVISAO: list[tuple[str, dict[str, Any], bool | None, str]] = [
         None,
         "envio",
     ),
-    ("mcp__drive__update_file", {"alteracoes": {"meta": {"trashed": True}}}, None, "destrutivo"),
+    ("mcp__arquivos__update_file", {"alteracoes": {"meta": {"trashed": True}}}, None, "destrutivo"),
     ("mcp__x__opaque_action", {"dados": [{"destinatario": "x@fora.com"}]}, True, "envio"),
     ("mcp__x__opaque_action", {"dados": {"amount": 10, "currency": "BRL"}}, None, "pagamento"),
-    ("mcp__notion__create_page", {"compartilhar": {"share_with": "x@fora.com"}}, None, "envio"),
-    ("mcp__gmail__create_draft", {"to": "a@b.com"}, None, "escrita"),
+    ("mcp__docs__create_page", {"compartilhar": {"share_with": "x@fora.com"}}, None, "envio"),
+    ("mcp__email__create_draft", {"to": "a@b.com"}, None, "escrita"),
     # 3. leitura só sem nenhum verbo de escrita no nome; a anotação não vence o verbo
     ("mcp__x__get_update_file", {}, None, "escrita"),
     ("mcp__x__get_update_file", {}, True, "escrita"),
     ("mcp__x__get_document", {}, None, "leitura"),
     ("mcp__blog__get_post", {}, None, "leitura"),
-    ("mcp__stripe__get_checkout_session", {}, None, "leitura"),
+    ("mcp__pagamentos__get_checkout_session", {}, None, "leitura"),
     # 6. vocabulário de reforço
     ("mcp__x__snd_msg", {}, None, "envio"),
     ("mcp__x__remitirAviso", {}, None, "envio"),
@@ -958,10 +964,10 @@ PRINCIPIOS_DA_3A_REVISAO: list[tuple[str, dict[str, Any], bool | None, str]] = [
     ("mcp__x__del", {}, None, "destrutivo"),
     ("mcp__x__mv_to_trash", {}, None, "destrutivo"),
     # 7. falsos positivos mantidos (classificação do usuário no PR 5)
-    ("mcp__git__git_checkout", {}, None, "pagamento"),
-    ("mcp__stripe__create_payment_link", {}, None, "pagamento"),
-    ("mcp__hf__submit_job", {}, None, "envio"),
-    ("mcp__figma__send_code_to_figma", {}, None, "envio"),
+    ("mcp__repo__repo_checkout", {}, None, "pagamento"),
+    ("mcp__pagamentos__create_payment_link", {}, None, "pagamento"),
+    ("mcp__jobs__submit_job", {}, None, "envio"),
+    ("mcp__design__send_code_to_design", {}, None, "envio"),
 ]
 
 

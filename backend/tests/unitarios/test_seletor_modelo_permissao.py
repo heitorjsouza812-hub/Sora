@@ -305,7 +305,7 @@ def test_nem_o_total_aprova_e_mail() -> None:
     """Desde 2026-11-28 todo envio abre o cartão, também no "Acesso total" (o e-mail saiu de
     ``RISCO_NAO_BAIXO``, onde o total aprovava). Casos completos em
     ``test_envio_sempre_cartao.py``."""
-    acao = _acao("mcp__gmail__send_email", para="a@b.com")
+    acao = _acao("mcp__email__send_email", para="a@b.com")
     for modo in MODOS:
         assert not aprova_sozinho(modo, acao), modo
 
