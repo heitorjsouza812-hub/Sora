@@ -322,18 +322,20 @@ def test_primeira_chamada_do_pesquisador_com_navegador_fica_abaixo_de_4000_token
             "tarefa": "Abra iana.org/domains/reserved e resuma",
         },
     )
+    ctx = ContextoFerramenta(
+        usuario_id=contexto.usuario_id,
+        agente_id=contexto.agente_id,
+        conversa_id=contexto.conversa_id,
+        cadeia_id=contexto.cadeia_id,
+        etapa_id=contexto.etapa_id,
+    )
     ferramentas = navegador_preguicoso(
         criar_ferramentas(
             nomes_das_ferramentas(contexto),
-            ContextoFerramenta(
-                usuario_id=contexto.usuario_id,
-                agente_id=contexto.agente_id,
-                conversa_id=contexto.conversa_id,
-                cadeia_id=contexto.cadeia_id,
-                etapa_id=contexto.etapa_id,
-            ),
+            ctx,
         ),
         contexto,
+        ctx,
     )
     nomes = {f.name for f in ferramentas}
     diretas = {"navegador_abrir", "navegador_observar", "navegador_acao", "navegador_procurar"}
@@ -662,18 +664,20 @@ def test_todo_nome_citado_no_prompt_do_navegador_existe_no_catalogo_ativo() -> N
             "tarefa": "x",
         },
     )
+    ctx = ContextoFerramenta(
+        usuario_id=contexto.usuario_id,
+        agente_id=contexto.agente_id,
+        conversa_id=contexto.conversa_id,
+        cadeia_id=contexto.cadeia_id,
+        etapa_id=contexto.etapa_id,
+    )
     ferramentas = navegador_preguicoso(
         criar_ferramentas(
             nomes_das_ferramentas(contexto),
-            ContextoFerramenta(
-                usuario_id=contexto.usuario_id,
-                agente_id=contexto.agente_id,
-                conversa_id=contexto.conversa_id,
-                cadeia_id=contexto.cadeia_id,
-                etapa_id=contexto.etapa_id,
-            ),
+            ctx,
         ),
         contexto,
+        ctx,
     )
     diretas = {f.name for f in ferramentas}
     # ids do catálogo = as ferramentas escondidas

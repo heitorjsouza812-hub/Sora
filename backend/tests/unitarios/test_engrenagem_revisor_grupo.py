@@ -14,6 +14,9 @@ from app.agentes.ancora import catalogo_dos_conectores
 from app.agentes.middleware import montar_middleware
 from app.agentes.middleware.revisor import MiddlewareRevisor
 from app.agentes.montagem import ContextoAgente
+from app.conectores.servidores import embrulhar
+from app.ferramentas.base import ContextoFerramenta
+from app.gateway.ferramenta_langchain import montar_ferramenta
 from app.llm.falso import criar_modelo_falso
 
 
@@ -59,11 +62,20 @@ async def test_catalogo_do_bot_de_grupo_confere_com_o_grupo(monkeypatch) -> None
         for i in range(25)
     ]
     contexto = _contexto_do_grupo()
-    meta = {f.name: f for f in catalogo_dos_conectores(conectores, contexto)}
+    ctx = ContextoFerramenta(
+        contexto.usuario_id,
+        contexto.agente_id,
+        contexto.conversa_id,
+        canal_id=contexto.canal_id,
+        tarefa_canal_id=contexto.tarefa_canal_id,
+        revisao_canal=contexto.revisao_canal,
+    )
+    ferramentas = [montar_ferramenta(embrulhar(f, "srv", f.name, ctx), ctx) for f in conectores]
+    meta = {f.name: f for f in catalogo_dos_conectores(ferramentas, contexto, ctx)}
     resultado = await meta["conectores_executar_ferramenta"].ainvoke(
         {"id": "mcp__srv__acao_3", "argumentos": {"x": "a"}}
     )
-    assert resultado == "ok"
+    assert "\nok\n" in resultado
     ((nome, ferramenta_ctx),) = vistos
     assert nome == "mcp__srv__acao_3"  # o revisor decide pelo nome de verdade
     assert ferramenta_ctx.canal_id == contexto.canal_id

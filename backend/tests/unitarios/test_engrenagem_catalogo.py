@@ -15,7 +15,9 @@ from langgraph.errors import GraphInterrupt
 
 from app.agentes.ancora import catalogo_dos_conectores
 from app.agentes.montagem import ContextoAgente
-from app.revisor.politica import politica_da_ferramenta
+from app.conectores.servidores import embrulhar
+from app.ferramentas.base import ContextoFerramenta
+from app.gateway.ferramenta_langchain import montar_ferramenta
 
 
 def _catalogo(executadas: list[str]) -> dict[str, Any]:
@@ -30,7 +32,9 @@ def _catalogo(executadas: list[str]) -> dict[str, Any]:
     contexto = ContextoAgente(
         usuario_id=uuid4(), agente_id=uuid4(), conversa_id=uuid4(), papel="individual"
     )
-    return {f.name: f for f in catalogo_dos_conectores(conectores, contexto)}
+    ctx = ContextoFerramenta(contexto.usuario_id, contexto.agente_id, contexto.conversa_id)
+    ferramentas = [montar_ferramenta(embrulhar(f, "srv", f.name, ctx), ctx) for f in conectores]
+    return {f.name: f for f in catalogo_dos_conectores(ferramentas, contexto, ctx)}
 
 
 async def test_acao_negada_pelo_revisor_nao_roda(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -69,9 +73,8 @@ async def test_id_desconhecido_e_argumento_invalido_voltam_como_erro() -> None:
     assert errado.startswith("Erro:")
 
 
-def test_meta_ferramentas_de_busca_sao_livres_e_a_execucao_e_revisada_por_dentro() -> None:
-    from app.revisor.execucao import cuida_do_proprio_cartao
-
-    assert politica_da_ferramenta("conectores_buscar_ferramentas").value == "livre"
-    assert cuida_do_proprio_cartao("conectores_executar_ferramenta")
-    assert cuida_do_proprio_cartao("navegador_executar_ferramenta")
+def test_meta_ferramentas_delegam_politica_a_entrada_real():
+    meta = _catalogo([])
+    assert all(f.entrada.meta.meta_catalogo for f in meta.values())
+    assert meta["conectores_buscar_ferramentas"].entrada.meta.somente_leitura
+    assert meta["conectores_carregar_ferramenta"].entrada.meta.somente_leitura

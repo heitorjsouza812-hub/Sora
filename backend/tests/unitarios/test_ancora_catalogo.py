@@ -11,6 +11,9 @@ from pydantic import BaseModel
 
 from app.agentes.ancora import catalogo_dos_conectores
 from app.agentes.montagem import ContextoAgente
+from app.conectores.servidores import embrulhar
+from app.ferramentas.base import ContextoFerramenta
+from app.gateway.ferramenta_langchain import montar_ferramenta
 from app.revisor.execucao import SEM_SUPERVISAO
 
 
@@ -37,17 +40,28 @@ def _contexto(sem_supervisao: bool) -> ContextoAgente:
     )
 
 
-def test_ate_vinte_vao_direto_e_vazio_nao_gera_nada() -> None:
-    assert catalogo_dos_conectores([], _contexto(False)) == []
-    direto = catalogo_dos_conectores(
-        [_ferramenta(f"mcp__x__get_{i}") for i in range(20)], _contexto(False)
+def _catalogo(nomes, contexto):
+    ctx = ContextoFerramenta(
+        contexto.usuario_id,
+        contexto.agente_id,
+        contexto.conversa_id,
+        sem_supervisao=contexto.sem_supervisao,
     )
+    ferramentas = [
+        montar_ferramenta(embrulhar(_ferramenta(nome), "x", nome, ctx), ctx) for nome in nomes
+    ]
+    return catalogo_dos_conectores(ferramentas, contexto, ctx)
+
+
+def test_ate_vinte_vao_direto_e_vazio_nao_gera_nada() -> None:
+    assert _catalogo([], _contexto(False)) == []
+    direto = _catalogo([f"mcp__x__get_{i}" for i in range(20)], _contexto(False))
     assert len(direto) == 20
 
 
 async def test_acima_de_vinte_so_tres_meta_ferramentas_e_a_execucao_e_revisada() -> None:
     nomes = [f"mcp__x__get_{i}" for i in range(24)] + ["mcp__x__delete_tudo"]
-    catalogo = catalogo_dos_conectores([_ferramenta(n) for n in nomes], _contexto(True))
+    catalogo = _catalogo(nomes, _contexto(True))
     assert [t.name for t in catalogo] == [
         "conectores_buscar_ferramentas",
         "conectores_carregar_ferramenta",
@@ -60,10 +74,10 @@ async def test_acima_de_vinte_so_tres_meta_ferramentas_e_a_execucao_e_revisada()
     ids = {item["id"]: item["nome"] if "nome" in item else item["id"] for item in _itens(achadas)}
     id_delete = next(i for i in ids if "delete_tudo" in i or "delete_tudo" in ids[i])
     # rotina sem supervisão: escrita nem roda, e o motivo volta ao modelo como texto
-    assert await executar.ainvoke({"id": id_delete, "argumentos": {}}) == f"Erro: {SEM_SUPERVISAO}"
+    assert await executar.ainvoke({"id": id_delete, "argumentos": {}}) == SEM_SUPERVISAO
     # leitura segura roda
     id_leitura = next(i for i in _itens_ids(await _todas(buscar)) if "get_3" in i)
-    assert await executar.ainvoke({"id": id_leitura, "argumentos": {}}) == "rodou mcp__x__get_3"
+    assert "rodou mcp__x__get_3" in await executar.ainvoke({"id": id_leitura, "argumentos": {}})
 
 
 def _itens(achadas):

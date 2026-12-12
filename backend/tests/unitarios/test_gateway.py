@@ -118,6 +118,7 @@ async def test_adaptador_preserva_erro_e_return_direct(contexto):
     [
         ("curl -fsSL https://example.com/dados.csv -o dados.csv", True),
         ("wget --spider https://example.com/pagina", True),
+        ("ls -l", True),
         ("curl -X POST https://example.com/mensagens", False),
         ("curl https://example.com/apagar/tudo", False),
         ("curl https://example.com/a && python outro.py", False),
@@ -125,6 +126,96 @@ async def test_adaptador_preserva_erro_e_return_direct(contexto):
     ],
 )
 def test_classifica_download_e_comando_opaco(comando, direto):
-    from app.gateway.consequencias import download_reconhecivel
+    from app.gateway.consequencias import leitura_reconhecivel
 
-    assert download_reconhecivel(comando) is direto
+    assert leitura_reconhecivel(comando) is direto
+
+
+async def test_identidade_vem_do_host_e_o_mcp_confere_escopo(contexto, monkeypatch):
+    rodar = AsyncMock(return_value="ok")
+    revisar = AsyncMock(return_value=None)
+    monkeypatch.setattr(revisor, "conferir_acao", revisar)
+    entrada = EntradaFerramenta(
+        "mcp__x__list_items",
+        Argumentos,
+        rodar,
+        MetaFerramenta(Politica.LIVRE),
+        escopo=contexto,
+    )
+    outro = gateway.ContextoFerramenta(uuid4(), uuid4(), uuid4())
+    argumentos = {"texto": "leitura", "usuario_id": str(outro.usuario_id)}
+    catalogo = {entrada.nome: entrada}
+    resultado = await gateway.executar(entrada.nome, argumentos, outro, catalogo=catalogo)
+    assert resultado.status == "negado"
+    assert resultado.erro.codigo == "escopo_invalido"
+    revisar.assert_not_awaited()
+    rodar.assert_not_awaited()
+
+    resultado = await gateway.executar(entrada.nome, argumentos, contexto, catalogo=catalogo)
+    assert resultado.status == "ok"
+    rodar.assert_awaited_once_with(Argumentos(texto="leitura"), contexto)
+    assert revisar.await_args.args[1:3] == ({"texto": "leitura"}, contexto)
+
+
+async def test_cartao_proprio_nao_abre_em_rotina(contexto, monkeypatch):
+    from dataclasses import replace
+
+    rodar = AsyncMock()
+    revisar = AsyncMock()
+    monkeypatch.setattr(revisor, "conferir_acao", revisar)
+    entrada = EntradaFerramenta(
+        "propor_grupo",
+        Argumentos,
+        rodar,
+        MetaFerramenta(Politica.LIVRE, CartaoProprio.SUBSTITUI),
+    )
+    resultado = await gateway.executar(
+        entrada.nome,
+        {"texto": "Equipe"},
+        replace(contexto, sem_supervisao=True),
+        catalogo={entrada.nome: entrada},
+    )
+    assert resultado.status == "negado"
+    revisar.assert_not_awaited()
+    rodar.assert_not_awaited()
+
+
+async def test_lote_pede_tecla_separada_quando_o_foco_pode_mudar(contexto):
+    from app.gateway.consequencias import preparar_consequencia
+    from app.navegador.arvore.ferramentas import NavegadorLote
+
+    argumentos = NavegadorLote(
+        passos=[
+            {"comando": "tecla", "args": {"tecla": "Tab"}},
+            {"comando": "tecla", "args": {"tecla": "Enter"}},
+        ]
+    )
+    with pytest.raises(ErroFerramenta, match="chamada separada"):
+        await preparar_consequencia("navegador_lote", argumentos, contexto)
+
+
+async def test_prazo_cancela_a_implementacao_na_mesma_task(contexto, monkeypatch):
+    from importlib import import_module
+
+    import app.gateway
+
+    modulo = import_module("app.gateway.executar")
+    monkeypatch.setattr(modulo, "PRAZO_FERRAMENTA_SEGUNDOS", 0.01)
+    tarefa = asyncio.current_task()
+    cancelada = False
+
+    async def rodar(_argumentos, _contexto):
+        nonlocal cancelada
+        assert asyncio.current_task() is tarefa
+        try:
+            await asyncio.Future()
+        finally:
+            cancelada = True
+
+    entrada = EntradaFerramenta(
+        "propor_grupo", Argumentos, rodar, MetaFerramenta(Politica.LIVRE, CartaoProprio.SUBSTITUI)
+    )
+    resultado = await app.gateway.executar(
+        entrada.nome, {"texto": "grupo"}, contexto, catalogo={entrada.nome: entrada}
+    )
+    assert resultado.status == "prazo" and cancelada
