@@ -90,9 +90,12 @@ async def revisar_acao(
     Quem roda o juiz no worker é ``app/revisor/execucao.py`` (``conferir_acao``); esta função é
     a decisão sem modelo: regra do usuário libera, o resto bloqueia.
     """
+    from app.revisor.decisoes import cartao_sempre
     from app.revisor.esquemas import Dano, DecisaoRevisor, Destino
     from app.revisor.juiz import bloqueio
 
+    if cartao_sempre(acao.model_dump(mode="json")):
+        return bloqueio("Envio, pagamento ou ação que apaga: a decisão é sempre sua.")
     if await regra_permite(sessao, usuario_id, agente_id, acao):
         return AvaliacaoRevisor(
             dano=Dano.NENHUM,
