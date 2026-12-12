@@ -72,7 +72,8 @@ async def responder_canal(
         return 0
     from app.agentes import ContextoAgente
     from app.ferramentas.base import ContextoFerramenta
-    from app.ferramentas.falar import Falar, falar
+    from app.ferramentas.falar import Falar
+    from app.gateway.host import executar_host
     from app.orquestrador.modelos import modelos_do_papel
     from workers.cadeia import dependencias_da_etapa
     from workers.conversa import _rodar_e_falar
@@ -106,7 +107,7 @@ async def responder_canal(
     try:
         if modelo_falso_ativo():
             resposta = await modelos[0].ainvoke([HumanMessage(texto)])
-            await falar(Falar(texto=str(resposta.content)), ferramenta)
+            await executar_host("falar", Falar(texto=str(resposta.content)), ferramenta)
             await publicar_evento(ctx["redis_eventos"], SugestoesEvento(itens=[]), conversa_id, uid)
         else:
             contexto = ContextoAgente(

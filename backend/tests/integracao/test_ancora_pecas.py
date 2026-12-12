@@ -185,13 +185,17 @@ def _chamada(nome: str, **argumentos):
 async def test_envio_simulado_espera_cartao_e_nao_repete(ambiente_fase_b, monkeypatch):
     from langchain.agents import create_agent
     from langchain_core.messages import AIMessage
-    from langchain_core.tools import tool
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.types import Command
+    from pydantic import BaseModel
 
     from app.agentes.middleware.revisor import MiddlewareRevisor
     from app.ferramentas.base import ContextoFerramenta
+    from app.gateway.catalogo import EntradaFerramenta
+    from app.gateway.ferramenta_langchain import montar_ferramenta
+    from app.gateway.tipos import MetaFerramenta
     from app.revisor import execucao
+    from app.revisor.politica import Politica
 
     cliente, fabrica, _ = ambiente_fase_b
     email = "envio-simulado@exemplo.com"
@@ -202,10 +206,12 @@ async def test_envio_simulado_espera_cartao_e_nao_repete(ambiente_fase_b, monkey
     )
     caixa = []
 
-    @tool
-    async def enviar_email(texto: str) -> str:
+    class EnviarEmail(BaseModel):
+        texto: str
+
+    async def enviar_email(args: EnviarEmail, _contexto: ContextoFerramenta) -> str:
         """Entrega uma mensagem em uma caixa local do teste."""
-        caixa.append(texto)
+        caixa.append(args.texto)
         return "Recebido."
 
     async def revisor(*_):
@@ -213,9 +219,12 @@ async def test_envio_simulado_espera_cartao_e_nao_repete(ambiente_fase_b, monkey
 
     monkeypatch.setattr(execucao, "chamar_modelo_revisor", revisor)
     chamada = _chamada("enviar_email", texto="Inventário")
+    entrada = EntradaFerramenta(
+        "enviar_email", EnviarEmail, enviar_email, MetaFerramenta(Politica.REVISOR), "Envia e-mail."
+    )
     agente = create_agent(
         _modelo_roteirizado(chamada, AIMessage("Entregue.")),
-        tools=[enviar_email],
+        tools=[montar_ferramenta(entrada, contexto)],
         middleware=[MiddlewareRevisor(contexto)],
         checkpointer=InMemorySaver(),
     )
@@ -845,18 +854,20 @@ async def test_conteudo_da_entrega_chega_no_prompt_da_etapa_seguinte(
     )
     prompt = montar_prompt_de_sistema(contexto)
     assert "https://www.iana.org/domains/reserved" in prompt
+    ctx = ContextoFerramenta(
+        usuario_id=usuario.id,
+        agente_id=agentes[1].id,
+        conversa_id=conversa.id,
+        cadeia_id=cadeia.id,
+        etapa_id=etapas[1].id,
+    )
     ferramentas = navegador_preguicoso(
         criar_ferramentas(
             nomes_das_ferramentas(contexto),
-            ContextoFerramenta(
-                usuario_id=usuario.id,
-                agente_id=agentes[1].id,
-                conversa_id=conversa.id,
-                cadeia_id=cadeia.id,
-                etapa_id=etapas[1].id,
-            ),
+            ctx,
         ),
         contexto,
+        ctx,
     )
     import json
 

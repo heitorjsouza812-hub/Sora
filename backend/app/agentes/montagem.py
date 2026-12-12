@@ -236,57 +236,45 @@ async def montar_agente(
 
     contexto = await com_visao_do_computador(contexto)
 
-    from app.agentes.middleware import montar_middleware
-    from app.ferramentas.base import ContextoFerramenta
-    from app.ferramentas.registro import criar_ferramentas
-
-    nomes = nomes_das_ferramentas(contexto)
-    if contexto.sem_supervisao:
-        from app.revisor.politica import pode_sem_supervisao
-
-        nomes = [n for n in nomes if pode_sem_supervisao(n)]
-    ferramentas = criar_ferramentas(
-        nomes,
-        ContextoFerramenta(
-            usuario_id=contexto.usuario_id,
-            agente_id=contexto.agente_id,
-            conversa_id=contexto.conversa_id,
-            cadeia_id=contexto.cadeia_id,
-            etapa_id=contexto.etapa_id,
-            canal_id=contexto.canal_id,
-            tarefa_canal_id=contexto.tarefa_canal_id,
-            revisao_canal=contexto.revisao_canal,
-            sem_supervisao=contexto.sem_supervisao,
-        ),
-    )
     from app.agentes.ancora import (
         catalogo_dos_conectores,
         catalogo_enxuto,
         navegador_preguicoso,
     )
     from app.agentes.ferramentas_do_turno import PAPEIS_ENXUTOS, nomes_diretos
+    from app.agentes.middleware import montar_middleware
+    from app.agentes.middleware.revisor import MiddlewareRevisor
     from app.conectores.carregar import ferramentas_dos_conectores
+    from app.ferramentas.registro import criar_ferramentas
 
-    conectores = await ferramentas_dos_conectores(
-        contexto.usuario_id, sem_supervisao=contexto.sem_supervisao
-    )
+    middleware = montar_middleware(contexto, modelos)
+    ctx = next(item.contexto for item in middleware if isinstance(item, MiddlewareRevisor))
+
+    def cartoes_retomados() -> set[str] | None:
+        return contexto.cartoes_retomados
+
+    nomes = nomes_das_ferramentas(contexto)
+    if contexto.sem_supervisao:
+        from app.revisor.politica import pode_sem_supervisao
+
+        nomes = [n for n in nomes if pode_sem_supervisao(n)]
+    ferramentas = criar_ferramentas(nomes, ctx, cartoes_retomados=cartoes_retomados)
+    conectores = await ferramentas_dos_conectores(ctx)
     if contexto.papel in PAPEIS_ENXUTOS:
         diretas = set(nomes_diretos([f.name for f in ferramentas], contexto))
         escondidas = [f for f in ferramentas if f.name not in diretas]
         ferramentas = [f for f in ferramentas if f.name in diretas]
-        ferramentas += catalogo_enxuto(escondidas, conectores, contexto)
+        ferramentas += catalogo_enxuto(escondidas, conectores, contexto, ctx)
     else:
-        ferramentas = navegador_preguicoso(ferramentas, contexto)
-        ferramentas += catalogo_dos_conectores(conectores, contexto)
+        ferramentas = navegador_preguicoso(ferramentas, contexto, ctx)
+        ferramentas += catalogo_dos_conectores(conectores, contexto, ctx)
     if contexto.papel in {"sora", "individual"} and not contexto.sem_supervisao:
         from app.llm.falso import modelo_falso_ativo
 
         if modelo_falso_ativo():
             ferramentas += criar_ferramentas(
-                ["registrar_efeito_de_teste"],
-                ContextoFerramenta(contexto.usuario_id, contexto.agente_id, contexto.conversa_id),
+                ["registrar_efeito_de_teste"], ctx, cartoes_retomados=cartoes_retomados
             )
-    middleware = montar_middleware(contexto, modelos)
     if "computador_agir" in {f.name for f in ferramentas}:
         # Vela-12: não dizer que fez no PC sem conferir; soltar o PC no fim do turno
         from app.agentes.middleware.conferencia_pc import MiddlewareConferenciaPc

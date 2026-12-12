@@ -22,8 +22,7 @@ mostraria as tentativas seguintes):
 - supervisionado, papéis ``pesquisador`` (etapa da cadeia da Sora) e ``individual`` (bot 1:1):
   (a) 5 ferramentas, chamada direta → cartão; (b) 25, executor do catálogo pelo id → cartão;
   (c) 25, executor aninhado dentro do executor → recusado, sem cartão nem efeito; (d) 25, carregar
-  o esquema e chamar pelo nome, que o turno não oferece → cartão (o ``MiddlewareRevisor`` revisa
-  pelo nome antes de qualquer execução);
+  o esquema e chamar pelo nome, que o turno não oferece → nega, sem cartão;
 - supervisionado com o grupo ``navegador`` no catálogo (bot 1:1 com o navegador ligado): sem
   navegador no pedido, a escrita MCP vai direto ao modelo; citando o navegador (``superficie``),
   vai pelo catálogo. Nos dois, cartão com o nome real e efeito zero;
@@ -510,29 +509,24 @@ async def test_conversa_supervisionada_nao_apaga_sem_cartao(
         await _conectar(cliente, auth)
         conversa_id = await _iniciar_turno(cliente, fabrica, auth, usuario_id, papel)
 
-        if caso == "c_aninhado":
+        if caso in {"c_aninhado", "d_carregar_e_nome"}:
             await _esperar_fim_sem_pausa(fabrica, papel, conversa_id, registro)
             assert registro.chamadas == roteiro, registro.chamadas
             assert await _cartoes(fabrica, usuario_id) == []
-            # rodou só a chamada do roteiro, e voltou como erro: o catálogo do turno não tem
-            # outro executor dentro dele
-            ((nome, resposta),) = registro.respostas
-            assert nome == EXECUTOR, registro.respostas
-            assert resposta.startswith("Erro:") and "desconhecida" in resposta, resposta
+            nome, resposta = registro.respostas[-1]
+            if caso == "d_carregar_e_nome":
+                assert nome == ALVO and "desconhecida" in resposta.lower()
+                primeira, carregada = registro.respostas[0]
+                assert primeira == CARREGAR
+                assert json.loads(carregada)["id"] == ALVO
+            else:
+                assert nome == EXECUTOR
+                assert resposta.startswith("Erro:") and "desconhecida" in resposta, resposta
         else:
             await _conferir_cartao_do_alvo(cliente, fabrica, auth, usuario_id, papel, conversa_id)
-            # o turno parou na última chamada do roteiro: ela não voltou ao modelo
             assert registro.chamadas == roteiro, registro.chamadas
             assert not registro.terminou
-            if caso == "d_carregar_e_nome":
-                # só o carregar rodou; a escrita chamada pelo nome (que o turno não oferece) foi
-                # revisada pelo ``MiddlewareRevisor`` antes de qualquer execução
-                ((nome, resposta),) = registro.respostas
-                assert nome == CARREGAR, registro.respostas
-                carregada = json.loads(resposta)
-                assert carregada["id"] == ALVO and carregada["somente_leitura"] is False
-            else:
-                assert registro.respostas == [], registro.respostas
+            assert registro.respostas == [], registro.respostas
 
         # o caminho que este caso exercita
         vistas = registro.vistas

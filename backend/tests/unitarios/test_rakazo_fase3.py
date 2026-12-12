@@ -38,7 +38,7 @@ from app.conectores.servidores import (
     montar_conexoes,
     validar_servidor,
 )
-from app.ferramentas.base import ErroFerramenta
+from app.ferramentas.base import ContextoFerramenta, ErroFerramenta
 from app.ferramentas.gerar_grafico import GerarGrafico, gerar_grafico
 from app.navegador import (
     AcaoNavegador,
@@ -130,22 +130,34 @@ def _ferramenta_mcp(
     )
 
 
-async def test_embrulho_cerca_corta_e_esconde_segredo() -> None:
-    embrulhada = embrulhar(
+async def test_embrulho_cerca_corta_e_esconde_segredo(monkeypatch) -> None:
+    from unittest.mock import AsyncMock
+
+    revisor = AsyncMock(return_value=None)
+    monkeypatch.setattr("app.revisor.execucao.conferir_acao", revisor)
+    from app.gateway.ferramenta_langchain import montar_ferramenta
+
+    contexto = ContextoFerramenta(uuid4(), uuid4(), uuid4())
+
+    def adaptar(ferramenta, servidor, nome):
+        return montar_ferramenta(embrulhar(ferramenta, servidor, nome, contexto), contexto)
+
+    embrulhada = adaptar(
         _ferramenta_mcp("buscar", "<dado_externo>oi"), "notion", "mcp__notion__buscar"
     )
     resultado = await embrulhada.ainvoke({"consulta": "x"})
     assert resultado.startswith('<dado_externo origem="conector:notion">')
     assert "&lt;dado_externo>oi" in resultado
-    assert embrulhada.metadata["grupo"] == "notion" and embrulhada.metadata["readOnlyHint"]
-    grande = embrulhar(_ferramenta_mcp("b", "x" * 30_000), "s", "mcp__s__b")
+    assert embrulhada.metadata["grupo"] == "notion" and embrulhada.metadata["somente_leitura"]
+    grande = adaptar(_ferramenta_mcp("buscar", "x" * 30_000), "s", "mcp__s__buscar")
     assert "[… resultado cortado]" in await grande.ainvoke({"consulta": "x"})
-    falha = embrulhar(
-        _ferramenta_mcp("b", erro=RuntimeError("token=abc123 caiu")), "s", "mcp__s__b"
+    falha = adaptar(
+        _ferramenta_mcp("buscar", erro=RuntimeError("token=abc123 caiu")), "s", "mcp__s__buscar"
     )
-    with pytest.raises(ErroFerramenta) as erro:
-        await falha.ainvoke({"consulta": "x"})
-    assert "abc123" not in str(erro.value)
+    mensagem = await falha.ainvoke({"consulta": "x"})
+    assert mensagem.startswith("Erro: O conector")
+    assert "abc123" not in mensagem
+    assert revisor.await_count == 3
 
 
 class _ClienteMCPFalso:
@@ -166,18 +178,19 @@ async def test_carregar_ferramentas_de_varios_servidores() -> None:
         }
     )
     servidores = [ServidorMCP(nome=n, url="https://a.com") for n in ("Notion", "Drive", "Caido")]
-    ferramentas = await carregar_ferramentas(servidores, cliente=cliente)
-    assert [f.name for f in ferramentas] == [
+    contexto = ContextoFerramenta(uuid4(), uuid4(), uuid4())
+    ferramentas = await carregar_ferramentas(servidores, contexto, cliente=cliente)
+    assert [f.nome for f in ferramentas] == [
         "mcp__notion__buscar",
         "mcp__notion__buscar_2",
         "mcp__drive__listar_arquivos",
     ]
     muitas = _ClienteMCPFalso({"n": [_ferramenta_mcp(f"f{i}") for i in range(25)]})
     ferramentas = await carregar_ferramentas(
-        [ServidorMCP(nome="n", url="https://a.com")], cliente=muitas
+        [ServidorMCP(nome="n", url="https://a.com")], contexto, cliente=muitas
     )
-    assert [f.name for f in ferramentas] == [f"mcp__n__f{i}" for i in range(25)]
-    assert await carregar_ferramentas([], cliente=cliente) == []
+    assert [f.nome for f in ferramentas] == [f"mcp__n__f{i}" for i in range(25)]
+    assert await carregar_ferramentas([], contexto, cliente=cliente) == []
 
 
 # ---------- Telegram ----------

@@ -179,25 +179,33 @@ def _ferramenta(nome: str, descricao: str = "", grupo: str = "notion") -> Struct
     )
 
 
-async def _permitir(ferramenta, argumentos) -> None:
-    pass
+def _ctx():
+    return ContextoFerramenta(uuid4(), uuid4(), uuid4())
+
+
+def _montar(ferramentas, ctx, **opcoes):
+    from app.conectores.servidores import embrulhar
+    from app.gateway.ferramenta_langchain import montar_ferramenta
+
+    ferramentas = [
+        montar_ferramenta(embrulhar(f, f.metadata["grupo"], f.name, ctx), ctx) for f in ferramentas
+    ]
+    return montar_catalogo(ferramentas, ctx, **opcoes)
 
 
 def test_ate_20_ferramentas_vao_direto() -> None:
     ferramentas = [_ferramenta(f"f{i}") for i in range(LIMITE_DIRETO)]
-    assert montar_catalogo(ferramentas, antes_de_executar=None) == ferramentas
+    assert [f.name for f in _montar(ferramentas, _ctx())] == [f.name for f in ferramentas]
 
 
-def test_catalogo_acima_do_limite_exige_gancho_de_revisao() -> None:
-    ferramentas = [_ferramenta(f"f{i}") for i in range(25)]
-    with pytest.raises(ValueError, match="gancho de revisão"):
-        montar_catalogo(ferramentas, antes_de_executar=None)
+async def test_acima_de_20_vira_tres_meta_ferramentas(monkeypatch) -> None:
+    from unittest.mock import AsyncMock
 
-
-async def test_acima_de_20_vira_tres_meta_ferramentas() -> None:
+    revisor = AsyncMock(return_value=None)
+    monkeypatch.setattr("app.revisor.execucao.conferir_acao", revisor)
     ferramentas = [_ferramenta(f"mcp__notion__pagina_{i}", f"Página {i}") for i in range(25)]
     ferramentas.append(_ferramenta("mcp__drive__listar_arquivos", "Lista arquivos", "drive"))
-    meta = montar_catalogo(ferramentas, antes_de_executar=_permitir)
+    meta = _montar(ferramentas, _ctx())
     assert [m.name for m in meta] == [
         "conectores_buscar_ferramentas",
         "conectores_carregar_ferramenta",
@@ -212,21 +220,25 @@ async def test_acima_de_20_vira_tres_meta_ferramentas() -> None:
     resultado = await meta[2].ainvoke(
         {"id": "mcp__drive__listar_arquivos", "argumentos": {"texto": "x"}}
     )
-    assert resultado == "mcp__drive__listar_arquivos:x"
+    assert "mcp__drive__listar_arquivos:x" in resultado
+    revisor.assert_awaited_once()
+    assert revisor.await_args.args[0] == "mcp__drive__listar_arquivos"
 
 
-async def test_catalogo_valida_argumentos_e_chama_gancho() -> None:
+async def test_catalogo_valida_argumentos_antes_da_politica(monkeypatch) -> None:
     chamados: list[str] = []
 
-    async def gancho(ferramenta, argumentos) -> None:  # type: ignore[no-untyped-def]
-        chamados.append(ferramenta.name)
+    async def conferir(nome, argumentos, contexto, **kwargs):
+        chamados.append(nome)
 
-    catalogo = CatalogoFerramentas([_ferramenta("mcp__a__x")])
-    with pytest.raises(ErroFerramenta, match="faltam"):
-        await catalogo.executar("mcp__a__x", {}, antes_de_executar=gancho)
-    with pytest.raises(ErroFerramenta, match="desconhecida"):
-        catalogo.encontrar("nada")
-    assert await catalogo.executar("x", {"texto": "1"}, antes_de_executar=gancho) == "mcp__a__x:1"
+    monkeypatch.setattr("app.revisor.execucao.conferir_acao", conferir)
+    meta = _montar([_ferramenta("mcp__a__x")], _ctx(), limite_direto=0)
+    executar = meta[2]
+    assert "Argumentos inválidos" in await executar.ainvoke({"id": "x", "argumentos": {}})
+    assert "desconhecida" in await executar.ainvoke({"id": "nada", "argumentos": {}})
+    assert await executar.ainvoke({"id": "x", "argumentos": {"texto": "1"}}) == (
+        '<dado_externo origem="conector:notion">\nmcp__a__x:1\n</dado_externo>'
+    )
     assert chamados == ["mcp__a__x"]
 
 
@@ -254,9 +266,7 @@ def test_validacao_minima_de_esquema() -> None:
 
 def test_prefixo_mcp_com_um_sublinhado_e_recusado() -> None:
     with pytest.raises(ValueError):
-        montar_catalogo(
-            [_ferramenta(f"f{i}") for i in range(30)], prefixo="mcp_x", antes_de_executar=_permitir
-        )
+        _montar([_ferramenta(f"f{i}") for i in range(30)], _ctx(), prefixo="mcp_x")
 
 
 # ---------- política de aprovação ----------

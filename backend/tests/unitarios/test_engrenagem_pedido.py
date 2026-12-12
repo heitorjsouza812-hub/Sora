@@ -38,21 +38,13 @@ from app.llm.esquemas import (
 from app.llm.falso import criar_modelo_falso
 
 
-async def _permitir(ferramenta: BaseTool, argumentos: dict[str, Any]) -> None:
-    pass
-
-
 def _todas_as_ferramentas() -> list[BaseTool]:
     contexto = ContextoFerramenta(usuario_id=uuid4(), agente_id=uuid4(), conversa_id=uuid4())
     ferramentas = criar_ferramentas(list(ESQUEMAS), contexto)
     return [
         *ferramentas,
-        *montar_catalogo(
-            ferramentas, prefixo="conectores", limite_direto=0, antes_de_executar=_permitir
-        ),
-        *montar_catalogo(
-            ferramentas[:3], prefixo="navegador", limite_direto=0, antes_de_executar=_permitir
-        ),
+        *montar_catalogo(ferramentas, contexto, prefixo="conectores", limite_direto=0),
+        *montar_catalogo(ferramentas[:3], contexto, prefixo="navegador", limite_direto=0),
     ]
 
 
@@ -215,17 +207,32 @@ class Gravador(GenericFakeChatModel):
 
 
 def _executar_ferramenta() -> tuple[StructuredTool, list[Any]]:
-    recebidos: list[Any] = []
+    from app.gateway.catalogo import EntradaFerramenta
+    from app.gateway.ferramenta_langchain import montar_ferramenta
+    from app.gateway.tipos import MetaFerramenta
+    from app.revisor.politica import Politica
 
-    async def acao(**argumentos: Any) -> str:
+    recebidos: list[Any] = []
+    contexto = ContextoFerramenta(uuid4(), uuid4(), uuid4())
+
+    async def acao(argumentos, _ctx) -> str:
         recebidos.append(argumentos)
         return "ok"
 
     conectores = [
-        StructuredTool.from_function(coroutine=acao, name=f"mcp__s__a{i}", description="x")
+        montar_ferramenta(
+            EntradaFerramenta(
+                f"mcp__s__a{i}",
+                {"type": "object"},
+                acao,
+                MetaFerramenta(Politica.LIVRE, somente_leitura=True),
+                "x",
+            ),
+            contexto,
+        )
         for i in range(2)
     ]
-    executar = montar_catalogo(conectores, limite_direto=0, antes_de_executar=_permitir)[2]
+    executar = montar_catalogo(conectores, contexto, limite_direto=0)[2]
     return executar, recebidos
 
 

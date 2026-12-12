@@ -33,6 +33,10 @@ def _bot_com_navegador() -> ContextoAgente:
     )
 
 
+def _ctx(contexto: ContextoAgente) -> ContextoFerramenta:
+    return ContextoFerramenta(contexto.usuario_id, contexto.agente_id, contexto.conversa_id)
+
+
 def test_so_quatro_do_navegador_vao_direto_e_o_resto_vai_ao_catalogo() -> None:
     contexto = _bot_com_navegador()
     todos = nomes_das_ferramentas(contexto)
@@ -47,7 +51,7 @@ def test_so_quatro_do_navegador_vao_direto_e_o_resto_vai_ao_catalogo() -> None:
         ),
     )
     escondidas = [f for f in ferramentas if f.name not in set(diretas)]
-    meta = {f.name: f for f in catalogo_enxuto(escondidas, [], contexto)}
+    meta = {f.name: f for f in catalogo_enxuto(escondidas, [], contexto, _ctx(contexto))}
     assert set(meta) == {
         "conectores_buscar_ferramentas",
         "conectores_carregar_ferramenta",
@@ -96,7 +100,10 @@ def _escondidas(contexto: ContextoAgente) -> list:
 
 def test_ate_20_conectores_vao_direto_mesmo_com_o_catalogo_do_navegador() -> None:
     contexto = _bot_com_navegador()
-    nomes = [f.name for f in catalogo_enxuto(_escondidas(contexto), _conectores(20), contexto)]
+    nomes = [
+        f.name
+        for f in catalogo_enxuto(_escondidas(contexto), _conectores(20), contexto, _ctx(contexto))
+    ]
     assert sum(n.startswith("mcp__") for n in nomes) == 20
     assert len(nomes) == len(set(nomes))
     assert "conectores_executar_ferramenta" in nomes
@@ -104,7 +111,10 @@ def test_ate_20_conectores_vao_direto_mesmo_com_o_catalogo_do_navegador() -> Non
 
 def test_21_conectores_ficam_todos_no_catalogo() -> None:
     contexto = _bot_com_navegador()
-    nomes = [f.name for f in catalogo_enxuto(_escondidas(contexto), _conectores(21), contexto)]
+    nomes = [
+        f.name
+        for f in catalogo_enxuto(_escondidas(contexto), _conectores(21), contexto, _ctx(contexto))
+    ]
     assert not any(n.startswith("mcp__") for n in nomes)
     assert len(nomes) == len(set(nomes)) == 3
 
@@ -112,6 +122,9 @@ def test_21_conectores_ficam_todos_no_catalogo() -> None:
 def test_pedido_do_navegador_deixa_os_conectores_no_catalogo() -> None:
     contexto = _bot_com_navegador()
     contexto.superficie = "navegador"
-    nomes = [f.name for f in catalogo_enxuto(_escondidas(contexto), _conectores(5), contexto)]
+    nomes = [
+        f.name
+        for f in catalogo_enxuto(_escondidas(contexto), _conectores(5), contexto, _ctx(contexto))
+    ]
     assert not any(n.startswith("mcp__") for n in nomes)
     assert len(nomes) == len(set(nomes)) == 3

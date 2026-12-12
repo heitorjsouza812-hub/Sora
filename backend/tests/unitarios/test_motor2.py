@@ -29,7 +29,9 @@ def test_bot_simples_tem_esquemas_enxutos_e_navegador_sob_demanda():
     )
     diretos = set(nomes_diretos([f.name for f in ferramentas], c))
     escondidas = [f for f in ferramentas if f.name not in diretos]
-    oferecidas = [f for f in ferramentas if f.name in diretos] + catalogo_enxuto(escondidas, [], c)
+    oferecidas = [f for f in ferramentas if f.name in diretos] + catalogo_enxuto(
+        escondidas, [], c, ContextoFerramenta(c.usuario_id, c.agente_id, c.conversa_id)
+    )
     esquemas = json.dumps([convert_to_openai_tool(f) for f in oferecidas], ensure_ascii=False)
     # Teto contra crescimento sem querer, não amarrado ao plano grátis da Groq (que só existe nos
     # testes; Heitor, 2026-11-18). Agenda e ferramentas de conversa vão direto: o modelo não as

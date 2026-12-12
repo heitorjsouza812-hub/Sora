@@ -36,11 +36,14 @@ from app.core.redacao import sanitizar_erro
 from app.ferramentas.base import (
     LIMITE_RESULTADO_CARACTERES,
     PRAZO_FERRAMENTA_SEGUNDOS,
+    ContextoFerramenta,
     ErroFerramenta,
 )
 
 if TYPE_CHECKING:
     from langchain_core.tools import BaseTool
+
+    from app.gateway.catalogo import ArgumentosValidados, EntradaFerramenta
 
 MAX_SERVIDORES = 10
 MAX_CABECALHOS = 10
@@ -158,22 +161,35 @@ def _texto_do_resultado(resultado: Any) -> str:
 
 
 def embrulhar(
-    ferramenta: BaseTool, servidor: str, nome_visivel: str, segredos: Sequence[str] = ()
-) -> BaseTool:
-    """Ferramenta nova com nome seguro, prazo, erro sem segredo e resultado cercado."""
-    from langchain_core.tools import StructuredTool
+    ferramenta: BaseTool,
+    servidor: str,
+    nome_visivel: str,
+    ctx: ContextoFerramenta,
+    segredos: Sequence[str] = (),
+) -> EntradaFerramenta:
+    """Entrada no catálogo do turno, com prazo e resultado cercado."""
+    from langgraph.errors import GraphBubbleUp
 
-    metadata = dict(getattr(ferramenta, "metadata", None) or {})
-    metadata.update({"servidor": servidor, "grupo": servidor, "nome_original": ferramenta.name})
+    from app.agentes.middleware.cancelamento import CadeiaCancelada
+    from app.gateway.catalogo import EntradaFerramenta
+    from app.gateway.tipos import MetaFerramenta
+    from app.revisor.politica import Politica, parece_somente_leitura
 
-    async def _rodar(**argumentos: Any) -> str:
+    # A política do PR5b vai guardar a classificação confirmada pelo usuário.
+    leitura = parece_somente_leitura(ferramenta.name)
+    meta = MetaFerramenta(Politica.LIVRE if leitura else Politica.REVISOR, somente_leitura=leitura)
+    metadata = {"servidor": servidor, "grupo": servidor, "nome_original": ferramenta.name}
+
+    async def _rodar(argumentos: ArgumentosValidados, _ctx: ContextoFerramenta) -> str:
+        if isinstance(argumentos, BaseModel):
+            argumentos = argumentos.model_dump(exclude_unset=True)
         try:
             resultado = await asyncio.wait_for(
                 ferramenta.ainvoke(argumentos), PRAZO_FERRAMENTA_SEGUNDOS
             )
         except TimeoutError as erro:
             raise ErroFerramenta(f"O conector {servidor} demorou demais.") from erro
-        except ErroFerramenta:
+        except (ErroFerramenta, GraphBubbleUp, CadeiaCancelada):
             raise
         except Exception as erro:
             raise ErroFerramenta(
@@ -184,21 +200,24 @@ def embrulhar(
             texto = texto[:LIMITE_RESULTADO_CARACTERES] + "\n[… resultado cortado]"
         return cercar(texto, f"conector:{servidor}")
 
-    return StructuredTool.from_function(
-        coroutine=_rodar,
-        name=nome_visivel,
-        description=(ferramenta.description or "")[:1_000],
-        args_schema=ferramenta.args_schema,
+    return EntradaFerramenta(
+        nome=nome_visivel,
+        esquema=ferramenta.args_schema or ferramenta.get_input_schema(),
+        rodar=_rodar,
+        meta=meta,
+        descricao=(ferramenta.description or "")[:1_000],
         metadata=metadata,
+        escopo=ctx,
     )
 
 
 async def carregar_ferramentas(
     servidores: Sequence[ServidorMCP],
+    ctx: ContextoFerramenta,
     *,
     ambiente_local: bool = False,
     cliente: Any = None,
-) -> list[BaseTool]:
+) -> list[EntradaFerramenta]:
     """Liga nos servidores e devolve as ferramentas embrulhadas em uma lista plana.
 
     Servidor que falha não derruba os outros: as ferramentas dele só não aparecem.
@@ -221,6 +240,7 @@ async def carregar_ferramentas(
         brutas.extend((slug, f) for f in ferramentas)
     visiveis = nomes_unicos([nome_conector(slug, f.name) for slug, f in brutas])
     embrulhadas = [
-        embrulhar(f, slug, nome, segredos) for (slug, f), nome in zip(brutas, visiveis, strict=True)
+        embrulhar(f, slug, nome, ctx, segredos)
+        for (slug, f), nome in zip(brutas, visiveis, strict=True)
     ]
     return embrulhadas
