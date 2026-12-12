@@ -87,23 +87,26 @@ async def test_cartao_de_outra_conta_nao_retoma_pedido(cliente_e2e, mundo):
 
 
 @pytest.mark.usefixtures("tabela_de_efeitos")
-async def test_permitir_cartao_do_pedido_parado_nao_retoma(cliente_e2e, mundo, aguardar_job):
+async def test_permitir_cartao_do_pedido_parado_nao_retoma(cliente_e2e, mundo):
     await mundo.iniciar_worker()
     conversa, cartao = await _pedido(cliente_e2e, mundo)
     # A fila fecha o item inicial só depois de gravar o checkpoint da pausa.
     assert await estado_final_da_fila(mundo, conversa) == "concluido"
     parada = await cliente_e2e.post(f"/v1/conversas/{conversa}/parar")
     assert parada.status_code == 202, parada.text
-
-    resposta = await _decidir(cliente_e2e, cartao)
-    assert resposta.status_code == 204, resposta.text
+    # Pendência 1: o Parar fecha o cartão do pedido direto (antes ele ficava pendente e
+    # "Permitir" devolvia 204 sem efeito nenhum).
     aprovacao_id = cartao.dados["aprovacao_id"]
-    await aguardar_job(f"aprovacao:{aprovacao_id}")
     eventos = await ler_ate(
         cliente_e2e, conversa, lambda evento: evento.nome == "aprovacao.resolvida", cursor=cartao.id
     )
     assert eventos[-1].dados["aprovacao_id"] == aprovacao_id
-    assert eventos[-1].dados["status"] == "permitida"
+    assert eventos[-1].dados["status"] == "expirada"
+    estado = await sql(mundo, "select status from aprovacoes where id = :id", id=aprovacao_id)
+    assert [linha.status for linha in estado] == ["expirada"]
+
+    resposta = await _decidir(cliente_e2e, cartao)
+    assert resposta.status_code == 409, resposta.text
     assert await _contar_efeitos(mundo, conversa) == 0
     mensagens = await sql(
         mundo,

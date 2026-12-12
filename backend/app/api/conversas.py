@@ -757,26 +757,10 @@ async def _pedir_parada(conversa_id, usuario_id, sessao, redis):
     from app.atencao import publicar_estado_atencao
     from app.eventos.tipos import AprovacaoResolvida
     from app.modelos.enumeracoes import StatusAprovacao
-    from app.modelos.tabelas import Aprovacao, Etapa, Pergunta
+    from app.modelos.tabelas import Pergunta
 
     ids = [c.id for c in cadeias]
-    cartoes = (
-        list(
-            (
-                await sessao.scalars(
-                    select(Aprovacao)
-                    .where(
-                        Aprovacao.usuario_id == usuario_id,
-                        Aprovacao.status == StatusAprovacao.PENDENTE,
-                        Aprovacao.etapa_id.in_(select(Etapa.id).where(Etapa.cadeia_id.in_(ids))),
-                    )
-                    .with_for_update()
-                )
-            ).all()
-        )
-        if ids
-        else []
-    )
+    cartoes = await _cartoes_pendentes_da_parada(sessao, usuario_id, conversa_id, ids)
     for cartao in cartoes:
         cartao.status = StatusAprovacao.EXPIRADA
         cartao.decidida_em = datetime.now(UTC)
@@ -804,6 +788,47 @@ async def _pedir_parada(conversa_id, usuario_id, sessao, redis):
             redis, sessao, usuario_id, agente_id=agente_id, grupo_id=grupo_id
         )
     return cadeias
+
+
+async def _cartoes_pendentes_da_parada(sessao, usuario_id, conversa_id, cadeia_ids):
+    """Cartões "Precisa de você" que o Parar fecha, travados para a decisão não correr junto.
+
+    - os das etapas das cadeias canceladas agora;
+    - os do pedido direto (Sora ou bot, sem etapa): a conversa vem em ``acao.conversa_id``,
+      como em ``api/aprovacoes.py`` e ``workers/aprovacoes.py``.
+
+    Só do usuário dono; um cartão já decidido não volta (Parar repetido não muda nada).
+    """
+    from sqlalchemy import and_, or_
+
+    from app.modelos.enumeracoes import StatusAprovacao
+    from app.modelos.tabelas import Aprovacao, Etapa
+
+    do_pedido_direto = and_(
+        Aprovacao.etapa_id.is_(None),
+        Aprovacao.acao["conversa_id"].astext == str(conversa_id),
+    )
+    if cadeia_ids:
+        das_cadeias = Aprovacao.etapa_id.in_(
+            select(Etapa.id).where(Etapa.cadeia_id.in_(cadeia_ids))
+        )
+        da_conversa = or_(das_cadeias, do_pedido_direto)
+    else:
+        da_conversa = do_pedido_direto
+    return list(
+        (
+            await sessao.scalars(
+                select(Aprovacao)
+                .where(
+                    Aprovacao.usuario_id == usuario_id,
+                    Aprovacao.status == StatusAprovacao.PENDENTE,
+                    da_conversa,
+                )
+                .order_by(Aprovacao.criado_em, Aprovacao.id)
+                .with_for_update()
+            )
+        ).all()
+    )
 
 
 async def _publicar_parada(cadeias, redis, usuario_id):
