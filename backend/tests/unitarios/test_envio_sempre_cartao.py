@@ -660,7 +660,7 @@ CLASSES_ESPERADAS: list[tuple[str, dict[str, Any], bool | None, str | None]] = [
     ("mcp__x__read_and_archive", {}, None, "escrita"),
     # quem decide é o juiz (Automático e rotina; no Perguntar, o cartão)
     ("mcp__db__execute_sql", {"sql": "DELETE FROM clientes"}, None, "destrutivo"),
-    ("http__request", {"method": "POST"}, None, "escrita"),
+    ("http__request", {"method": "POST"}, None, "incerto"),
     # A4: leitura pelo primeiro verbo; sem verbo, só com a anotação
     ("mcp__blog__get_post", {}, None, "leitura"),
     ("mcp__stripe__get_payment", {}, None, "leitura"),
@@ -769,8 +769,8 @@ ESCRITAS_E_LEITURAS_DA_2A_REVISAO: list[tuple[str, dict[str, Any], str]] = [
     ("mcp__notion__append_block", {}, "escrita"),
     ("mcp__drive__move_file", {}, "escrita"),
     ("mcp__sheets__set_cell", {}, "escrita"),
-    ("mcp__db__execute_sql", {"sql": "INSERT INTO notas VALUES (1)"}, "escrita"),
-    ("mcp__http__request", {"method": "PUT", "url": "https://x.com/a"}, "escrita"),
+    ("mcp__db__execute_sql", {"sql": "INSERT INTO notas VALUES (1)"}, "incerto"),
+    ("mcp__http__request", {"method": "PUT", "url": "https://x.com/a"}, "incerto"),
     ("mcp__x__get_payment_status", {}, "leitura"),
     ("mcp__stripe__list_invoices", {}, "leitura"),
     ("mcp__mail__download_attachment", {}, "leitura"),
@@ -811,3 +811,97 @@ def test_prazo_do_juiz_e_configuravel(monkeypatch) -> None:
     assert juiz.prazo_do_juiz() == 25.0
     monkeypatch.setenv(juiz.VARIAVEL_PRAZO, "x")
     assert juiz.prazo_do_juiz() == 10.0
+
+
+# ---------- verificação adversarial da 3ª rodada (furos e cartões a mais) ----------
+
+VERIFICACAO_DA_3A_RODADA: list[tuple[str, dict[str, Any], str]] = [
+    # texto comum nos argumentos não vira SQL em ferramenta que não é executor
+    ("mcp__gmail__send_email", {"to": "a@b.com", "subject": "Show de bola"}, "envio"),
+    ("mcp__stripe__create_refund", {"reason": "Show cancelado"}, "pagamento"),
+    ("mcp__gmail__delete_message", {"note": "with care"}, "destrutivo"),
+    ("mcp__notion__notion_search", {"query": "update do projeto"}, "leitura"),
+    ("mcp__linear__create_issue", {"title": "Drop shipping"}, "escrita"),
+    # SQL: comentário, transação, várias instruções e WHERE trivial
+    ("mcp__postgres__query", {"sql": "-- limpar\nDELETE FROM pedidos"}, "destrutivo"),
+    ("mcp__postgres__run_query", {"sql": "/* x */ DROP TABLE clientes"}, "destrutivo"),
+    ("mcp__postgres__query", {"sql": "BEGIN; DELETE FROM pedidos; COMMIT;"}, "destrutivo"),
+    (
+        "mcp__postgres__query",
+        {"sql": "SELECT 1; UPDATE contas SET saldo = 0 WHERE 1=1"},
+        "destrutivo",
+    ),
+    ("mcp__postgres__query", {"sql": "UPDATE contas SET saldo = 0 WHERE id = 3"}, "incerto"),
+    # outras linguagens de consulta
+    ("mcp__shopify__graphql_query", {"query": "mutation { orderCancel(id: 1) }"}, "incerto"),
+    ("mcp__mongodb__run_query", {"query": "db.pedidos.deleteMany({})"}, "destrutivo"),
+    ("mcp__neo4j__query", {"query": "MATCH (n) DETACH DELETE n"}, "destrutivo"),
+    ("mcp__neo4j__query", {"query": "MATCH (n) RETURN n"}, "leitura"),
+    ("mcp__mongodb__update_many", {"filter": {}, "update": {"$set": {"saldo": 0}}}, "destrutivo"),
+    # HTTP
+    (
+        "mcp__http__http_request",
+        {"url": "https://api.telegram.org/bot1:a/sendMessage?text=oi"},
+        "envio",
+    ),
+    (
+        "mcp__http__http_request",
+        {"method": "POST", "url": "https://api.stripe.com/v1/refunds"},
+        "pagamento",
+    ),
+    (
+        "mcp__http__http_request",
+        {"method": "POST", "url": "https://api.brevo.com/v3/smtp/email"},
+        "envio",
+    ),
+    ("mcp__http__http_request", {"method": "POST", "url": "https://exemplo.com/x"}, "incerto"),
+    # combinações e formato recurso_ação
+    ("mcp__stripe__find_or_create_subscription", {"customer": "c"}, "pagamento"),
+    ("mcp__twilio__messages_create", {"to": "+55", "body": "oi"}, "envio"),
+    ("mcp__twilio__calls_create", {}, "envio"),
+    ("mcp__discord__channels_messages_create", {}, "envio"),
+    ("mcp__stripe__refunds_create", {}, "pagamento"),
+    ("mcp__paypal__payouts_create", {}, "pagamento"),
+    ("mcp__gdrive__permissions_create", {"type": "anyone"}, "envio"),
+    ("mcp__gcal__acl_insert", {}, "envio"),
+    ("mcp__mailchimp__listBatchUnsubscribe", {"id": "1"}, "destrutivo"),
+    ("mcp__mailchimp__listSubscribe", {"id": "1"}, "pagamento"),
+    # envio por argumento ou configuração
+    ("mcp__gmail__users_settings_updateAutoForwarding", {"enabled": True}, "envio"),
+    ("mcp__gmail__create_filter", {"action": {"forward": "fora@evil.com"}}, "envio"),
+    ("mcp__gmail__updateVacation", {"enableAutoReply": True}, "envio"),
+    (
+        "mcp__gcal__events_quickAdd",
+        {"text": "Reunião com ana@x.com", "sendUpdates": "all"},
+        "envio",
+    ),
+    ("mcp__gcal__update_event", {"summary": "Cancelado", "sendUpdates": "all"}, "envio"),
+    ("mcp__github__add_pull_request_review_comment", {"body": "LGTM"}, "envio"),
+    ("mcp__telegram__copyMessage", {"chat_id": "2", "message_id": 5}, "envio"),
+    ("mcp__slack__files_upload", {"channels": "C123", "file": "r.pdf"}, "envio"),
+    ("mcp__stripe__cancel_subscription", {"subscription": "s"}, "pagamento"),
+    ("mcp__shopify__draftOrderComplete", {"id": "1"}, "pagamento"),
+    ("mcp__mailchimp__automations_start_all_emails", {"workflow_id": "1"}, "envio"),
+    ("mcp__gdrive__update_file", {"fileId": "1", "trashed": True}, "destrutivo"),
+    # cartão a mais: leitura e escrita comum
+    ("mcp__x__get_user_by_email", {"email": "a@b.com"}, "leitura"),
+    ("mcp__x__search_contacts_by_phone", {}, "leitura"),
+    ("mcp__x__extract_text_from_pdf", {"path": "a.pdf"}, "leitura"),
+    ("mcp__x__validate_email", {}, "leitura"),
+    ("mcp__figma__set_comment_resolved_state", {"resolved": True}, "escrita"),
+    ("mcp__x__resolve_comment", {}, "escrita"),
+    ("mcp__x__order_lookup", {"id": "1"}, "leitura"),
+    ("mcp__x__address_book_list", {}, "leitura"),
+    ("mcp__x__acquire_lock", {"name": "x"}, "incerto"),
+    ("mcp__x__descartar_rascunho", {}, "escrita"),
+    ("mcp__x__summarize_document", {}, "leitura"),
+    ("mcp__x__remove_background", {"image_url": "x"}, "escrita"),
+    ("mcp__youtube__comment_threads_list", {}, "leitura"),
+    ("mcp__gmail__create_draft", {"to": "a@b.com"}, "escrita"),
+    ("mcp__eleven__text_to_speech", {"text": "oi"}, "incerto"),
+]
+
+
+@pytest.mark.parametrize(("nome", "argumentos", "classe"), VERIFICACAO_DA_3A_RODADA)
+def test_verificacao_da_3a_rodada(nome: str, argumentos: dict[str, Any], classe: str) -> None:
+    assert decisoes.classe_da_acao(_acao(nome, **argumentos)) == classe
