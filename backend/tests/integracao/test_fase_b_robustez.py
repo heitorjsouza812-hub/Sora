@@ -1965,6 +1965,151 @@ async def test_rumo_parar_expira_cartao_da_cadeia(ambiente_http):
         assert len(resolvidos) == 1 and resolvidos[0]["status"] == "expirada"
 
 
+async def test_parar_no_chat_direto_fecha_o_cartao_pendente(ambiente_http: AmbienteHttp) -> None:
+    """Pendência 1: Parar no chat direto fecha o cartão "Precisa de você" do pedido.
+
+    Antes, só os cartões de cadeia cancelada expiravam: o cartão do pedido direto seguia
+    ``pendente`` e, permitido depois, não fazia nada (o pedido já estava ``interrompida``).
+    """
+    from uuid import uuid4
+
+    from app.eventos.streams import canal_conversa
+
+    amb = ambiente_http
+    async with httpx.AsyncClient(base_url=amb.url_api, timeout=60) as cliente:
+        auth, uid = await usuario_com_modelo_http(
+            amb, cliente, f"parar-direto-{uuid4()}@exemplo.com"
+        )
+        _, outro_uid = await usuario_com_modelo_http(
+            amb, cliente, f"parar-direto-outro-{uuid4()}@exemplo.com"
+        )
+        # 1. Pedido direto à Sora com cartão real (propor_instrucoes), pausa já gravada.
+        direto = await _aprovacao_da_sora(amb, uid)
+        cid = UUID(direto.acao["conversa_id"])
+        prazo = datetime.now(UTC) + timedelta(minutes=10)
+        async with amb.fabrica() as sessao:
+            sora = await sessao.scalar(
+                select(Agente.id).where(Agente.usuario_id == uid, Agente.tipo == TipoAgente.SORA)
+            )
+            sora_do_outro = await sessao.scalar(
+                select(Agente.id).where(
+                    Agente.usuario_id == outro_uid, Agente.tipo == TipoAgente.SORA
+                )
+            )
+            instrucoes_antes = await sessao.scalar(
+                select(Agente.instrucoes).where(Agente.id == sora)
+            )
+            # Cadeia ativa na mesma conversa, com cartão próprio (o revisor também grava a
+            # conversa na ação): continua expirando pelo caminho das cadeias, sem evento duplo.
+            pedido_id = await sessao.scalar(
+                select(Mensagem.id).where(
+                    Mensagem.conversa_id == cid, Mensagem.autor == AutorMensagem.USUARIO
+                )
+            )
+            cadeia = Cadeia(
+                usuario_id=uid,
+                conversa_id=cid,
+                pedido_id=pedido_id,
+                status=StatusCadeia.AGUARDANDO_USUARIO,
+                plano={"objetivo": "Pesquisar", "requisitos": [], "etapas": []},
+                orcamento_tokens=50_000,
+            )
+            sessao.add(cadeia)
+            await sessao.flush()
+            etapa = Etapa(
+                cadeia_id=cadeia.id,
+                ordem=1,
+                depende_de=[],
+                especialista="pesquisador",
+                agente_id=sora,
+                titulo="Pesquisar",
+                nivel="N2",
+                tarefa="Pesquise cafeterias da região.",
+                status=StatusEtapa.AGUARDANDO_APROVACAO,
+            )
+            sessao.add(etapa)
+            await sessao.flush()
+            da_cadeia = Aprovacao(
+                usuario_id=uid,
+                etapa_id=etapa.id,
+                agente_id=sora,
+                acao={"ferramenta": "enviar_email", "conversa_id": str(cid)},
+                avaliacao={},
+                expira_em=prazo,
+            )
+            # Outra conversa do mesmo usuário: o cartão dela não é tocado.
+            outra = Conversa(usuario_id=uid, agente_id=sora, tipo=TipoConversa.CHAT, titulo="outra")
+            sessao.add(outra)
+            await sessao.flush()
+            de_outra_conversa = Aprovacao(
+                usuario_id=uid,
+                agente_id=sora,
+                acao={"ferramenta": "enviar_email", "conversa_id": str(outra.id)},
+                avaliacao={},
+                expira_em=prazo,
+            )
+            # Outro usuário com a mesma conversa na ação (forjada): também não é tocado.
+            de_outro_usuario = Aprovacao(
+                usuario_id=outro_uid,
+                agente_id=sora_do_outro,
+                acao={"ferramenta": "enviar_email", "conversa_id": str(cid)},
+                avaliacao={},
+                expira_em=prazo,
+            )
+            sessao.add_all([da_cadeia, de_outra_conversa, de_outro_usuario])
+            await sessao.commit()
+            ids = {
+                "direto": direto.id,
+                "cadeia": da_cadeia.id,
+                "outra_conversa": de_outra_conversa.id,
+                "outro_usuario": de_outro_usuario.id,
+            }
+            cadeia_id = cadeia.id
+
+        # 2. Parar duas vezes: a segunda não muda nada nem repete evento.
+        for _ in range(2):
+            r = await cliente.post(f"/v1/conversas/{cid}/parar", headers=auth)
+            assert r.status_code == 202, r.text
+
+        # 3. Cartão do pedido direto resolvido; os de fora intocados.
+        async with amb.fabrica() as sessao:
+            estado = {nome: await sessao.get(Aprovacao, i) for nome, i in ids.items()}
+            assert estado["direto"].status == StatusAprovacao.EXPIRADA
+            assert estado["direto"].decidida_em is not None
+            assert estado["cadeia"].status == StatusAprovacao.EXPIRADA
+            assert estado["outra_conversa"].status == StatusAprovacao.PENDENTE
+            assert estado["outra_conversa"].decidida_em is None
+            assert estado["outro_usuario"].status == StatusAprovacao.PENDENTE
+            assert estado["outro_usuario"].decidida_em is None
+            assert (await sessao.get(Cadeia, cadeia_id)).status == StatusCadeia.CANCELADA
+            assert (await sessao.get(Mensagem, pedido_id)).estado == "interrompida"
+        eventos = await amb.redis.xrange(canal_conversa(cid))
+        resolvidos = [
+            json.loads(c["data"]) for _, c in eventos if c["event"] == "aprovacao.resolvida"
+        ]
+        assert sorted(e["aprovacao_id"] for e in resolvidos) == sorted(
+            [str(ids["direto"]), str(ids["cadeia"])]
+        )
+        assert all(e["status"] == "expirada" for e in resolvidos)
+        outros = await amb.redis.xrange(
+            canal_conversa(estado["outra_conversa"].acao["conversa_id"])
+        )
+        assert not [c for _, c in outros if c["event"] == "aprovacao.resolvida"]
+
+        # 4. Permitir depois não tem efeito: o cartão não está mais pendente.
+        r = await cliente.post(
+            f"/v1/aprovacoes/{ids['direto']}/decidir",
+            headers=auth,
+            json={"decisao": DecisaoAprovacao.PERMITIR_UMA_VEZ.value},
+        )
+        assert r.status_code == 409, r.text
+        async with amb.fabrica() as sessao:
+            assert (await sessao.get(Aprovacao, ids["direto"])).status == StatusAprovacao.EXPIRADA
+            assert (
+                await sessao.scalar(select(Agente.instrucoes).where(Agente.id == sora))
+            ) == instrucoes_antes
+
+
 async def test_rumo_resultado_da_cadeia_inclui_texto_e_anexos(ambiente_http):
     from uuid import uuid4
 
