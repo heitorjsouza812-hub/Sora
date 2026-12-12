@@ -121,7 +121,8 @@ _VERBOS_DE_ENVIO = frozenset(
         "disparar", "dispara", "dispare", "submeter", "comentar", "comenta", "comente",
         # ES, FR, DE, IT
         "envoyer", "envoie", "senden", "sende", "invia", "inviare", "publier",
-        "veroffentlichen", "pubblica",
+        "veroffentlichen", "pubblica", "remitir", "remite", "remita", "snd",
+        "avisar", "avisa", "avise",
     }
 )  # fmt: skip
 """(a) Verbo de mandar algo para outra pessoa."""
@@ -162,7 +163,7 @@ _AMBIGUOS = frozenset(
         "clear", "empty", "reset", "drop", "trash", "rent", "reserve", "reserva", "compra",
         "lista", "busca", "consulta", "pesquisa", "procura", "paga", "manda", "posta",
         "deliver", "announce", "blast", "check", "count", "show", "view", "export", "status",
-        "acquire",
+        "acquire", "checkout",
     }
 )  # fmt: skip
 """Palavra que também é substantivo (``update_post``, ``update_order_status``): só conta como
@@ -176,7 +177,7 @@ _VERBOS_DE_ESCRITA = frozenset(
         "complete", "resolve", "reopen", "make", "new", "generate", "save", "import", "sync",
         "convert", "duplicate", "restore", "enable", "toggle", "place", "issue", "apply",
         "register", "upsert", "grant", "draft", "schedule", "close", "cancel", "start", "stop",
-        "push", "format", "sort", "resize", "crop", "translate", "finalize", "confirm",
+        "push", "format", "sort", "resize", "crop", "translate", "finalize", "confirm", "mv",
         "criar", "cria", "crie", "atualizar", "atualiza", "adicionar", "adiciona", "editar",
         "edita", "escrever", "escreve", "mover", "copiar", "subir", "arquivar", "arquiva",
         "marcar", "marca", "fechar", "agendar", "gerar", "gera", "salvar", "salva", "inserir",
@@ -267,6 +268,26 @@ _ARGUMENTOS_DE_CONVIDADOS = frozenset(
     }
 )  # fmt: skip
 """Chave (normalizada) que manda algo a alguém: convidados, destinatários, canal, telefone."""
+_CHAVES_DE_DESTINATARIO = frozenset(
+    {
+        "to", "cc", "bcc", "recipient", "recipients", "email", "emails", "emailaddress",
+        "emailaddresses", "phone", "phones", "phonenumber", "numero", "telefone", "destinatario",
+        "destinatarios", "channel", "channels", "chatid", "attendees", "attendeeemails",
+        "participants", "invitees", "guests", "convidados", "participantes", "sharewith",
+        "grantee", "grantees", "forward", "forwardto", "forwardingemail", "tonumber",
+    }
+)  # fmt: skip
+"""Chave (normalizada, sem ``_``) que aponta para quem recebe: com valor, é envio."""
+_FLAGS_DE_EXCLUSAO = frozenset(
+    {"trashed", "deleted", "isdeleted", "intrash", "purge", "permanent", "permanently"}
+)
+_CHAVES_DE_VALOR = frozenset({"amount", "valor", "price", "total", "quantia", "value"})
+_CHAVES_DE_MEIO_DE_PAGAMENTO = frozenset(
+    {
+        "currency", "moeda", "card", "cardnumber", "cartao", "paymentmethod", "paymentmethodid",
+        "source", "iban", "bankaccount", "contabancaria", "pix", "chavepix",
+    }
+)  # fmt: skip
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _PALAVRAS_DE_AGENDA = frozenset({"event", "events", "calendar", "meeting", "evento", "reuniao"})
 
@@ -511,8 +532,50 @@ def _classe_do_sql(sql: str) -> str:
     return "leitura"
 
 
+_SQL_SO_LEITURA = re.compile(r"^\s*(select|with|match|optional\s+match)\b", re.I)
+_SQL_COM_EFEITO = re.compile(
+    r"\b(into|pragma|attach|detach|copy|call|exec|execute|insert|update|delete|drop|truncate|"
+    r"alter|create|grant|revoke|merge|replace|upsert|set|lock|vacuum|load|nextval|setval|"
+    r"pg_terminate_backend|pg_cancel_backend|lo_import|lo_export|dblink|pg_read_file|"
+    r"pg_write_file|xp_cmdshell|sleep|benchmark)\b",
+    re.I,
+)
+_COMANDO_DESTRUTIVO = re.compile(
+    r"(\brm\b|\brmdir\b|\bdel\b|\berase\b|\brd\b|remove-item|shutil\.rmtree|os\.remove|"
+    r"os\.unlink|\bunlink\b|\bshred\b|\bmkfs|\bformat\s+[a-z]:|\bdd\s+if=|\btruncate\b|"
+    r"\bdrop\s+(table|database|schema)\b|\bdelete\s+from\b|git\s+(reset\s+--hard|clean|push\s+--force))",
+    re.I,
+)
+_COMANDO_DE_ENVIO = re.compile(
+    r"(\bsendmail\b|\bmail\s+-s\b|\bmutt\b|\bswaks\b|curl\b.*(-X\s*POST|--data|-d\s)|"
+    r"\bsmtplib\b|requests\.post|send-mailmessage|invoke-restmethod\b.*-method\s+post)",
+    re.I,
+)
+_CONSULTA_SO_LEITURA = re.compile(
+    r"^\s*(query\b|\{|match\b|db\.\w+\.(find|aggregate|count)|find\b|get\b)", re.I
+)
+
+
+def _sql_so_de_leitura(sql: str) -> bool:
+    """Prova forte de leitura: UMA instrução ``SELECT``/``WITH … SELECT``, sem ``INTO`` nem nada
+    com efeito (``PRAGMA``, ``ATTACH``, ``COPY``, ``CALL``, ``EXEC``, função que mexe)."""
+    instrucoes = [i for i in _COMENTARIO_SQL.sub(" ", sql).split(";") if i.strip()]
+    return (
+        len(instrucoes) == 1
+        and bool(_SQL_SO_LEITURA.match(instrucoes[0]))
+        and not _SQL_COM_EFEITO.search(instrucoes[0])
+    )
+
+
 def _classe_do_executor(palavras: list[str], argumentos: dict[str, Any]) -> str:
-    """Classe de um executor genérico pelos argumentos; sem pista, ``incerto`` (juiz)."""
+    """Classe de um executor genérico (SQL e outras consultas, HTTP, ``run_*``/script).
+
+    Nunca é leitura sem prova forte: HTTP GET/HEAD sem corpo para destino que não é de envio, ou
+    SQL de uma instrução só de leitura (``_sql_so_de_leitura``), ou consulta de leitura pura
+    (GraphQL ``query``, Cypher ``MATCH … RETURN``, Mongo ``find``). O resto é consequência
+    quando os argumentos provam (``DELETE``, ``rm``, endereço de envio ou de pagamento) e, sem
+    prova, ``incerto`` (o juiz decide). Nunca oferece "Sempre permitir".
+    """
     pelo_nome = _primeira_consequencia(
         [
             _classe_pelo_verbo(p, None, argumentos, palavras)
@@ -523,11 +586,7 @@ def _classe_do_executor(palavras: list[str], argumentos: dict[str, Any]) -> str:
     if pelo_nome is not None:
         return pelo_nome  # ``reset_database``, ``flushall``
     textos = _textos_dos_argumentos(argumentos)
-    sqls = [t for t in textos if _SQL_INICIO.match(_COMENTARIO_SQL.sub(" ", t))]
-    if sqls:
-        return _primeira_consequencia([_classe_do_sql(t) for t in sqls]) or (
-            "incerto" if any(_classe_do_sql(t) == "incerto" for t in sqls) else "leitura"
-        )
+    juntos = " ".join(textos)
     if set(palavras) & _PALAVRAS_DE_HTTP:
         metodo = ""
         for chave in ("method", "metodo", "http_method", "verb"):
@@ -545,30 +604,83 @@ def _classe_do_executor(palavras: list[str], argumentos: dict[str, Any]) -> str:
             return "pagamento"
         if metodo == "delete":
             return "destrutivo"
-        if metodo in _METODOS_DE_LEITURA and destino:
+        if metodo in _METODOS_DE_LEITURA and destino and not corpo:
             return "leitura"
-        return "incerto"  # POST/PUT/PATCH em endereço qualquer: o juiz decide
+        return "incerto"  # POST/PUT/PATCH, ou GET com corpo: o juiz decide
+    if set(palavras) & _VERBOS_DE_EXECUTOR or {"script", "command", "shell", "bash"} & set(
+        palavras
+    ):
+        if _COMANDO_DESTRUTIVO.search(juntos):
+            return "destrutivo"
+        if _COMANDO_DE_ENVIO.search(juntos):
+            return "envio"
+    sqls = [t for t in textos if _SQL_INICIO.match(_COMENTARIO_SQL.sub(" ", t))]
+    if sqls:
+        classes = [_classe_do_sql(t) for t in sqls]
+        consequencia = _primeira_consequencia(classes)
+        if consequencia is not None:
+            return consequencia
+        if all(_sql_so_de_leitura(t) for t in sqls) and not set(palavras) & _VERBOS_DE_EXECUTOR:
+            return "leitura"
+        return "incerto"
     # consulta que não é SQL (GraphQL, Mongo, Cypher, Redis…)
-    consultas = " ".join(textos)
     vazio = any(
         isinstance(argumentos.get(c), dict | str) and not argumentos.get(c)
         for c in _CHAVES_DE_FILTRO
         if c in argumentos
     )
-    if _CONSULTA_DESTRUTIVA.search(consultas) or (
+    if _CONSULTA_DESTRUTIVA.search(juntos) or (
         vazio and set(palavras) & {"update", "delete", "replace", "many", "all"}
     ):
         return "destrutivo"
     if set(palavras) & {"delete", "drop", "remove", "truncate", "purge", "flushall", "flushdb"}:
         return "destrutivo"
-    if _CONSULTA_ESCRITA.search(consultas) or set(palavras) & (_VERBOS_DE_ESCRITA - {"set"}):
+    if _CONSULTA_ESCRITA.search(juntos) or set(palavras) & (_VERBOS_DE_ESCRITA - {"set"}):
         return "incerto"
-    leitura = set(palavras) & _VERBOS_DE_LEITURA or re.search(
-        r"\b(find|query|match|get|select|aggregate|count|search)\b", consultas, re.I
-    )
-    if leitura and not set(palavras) & _VERBOS_DE_EXECUTOR:
+    if set(palavras) & _VERBOS_DE_EXECUTOR or {"script", "command", "shell"} & set(palavras):
+        return "incerto"
+    consultas = [t for t in textos if t.strip()]
+    if consultas and all(_CONSULTA_SO_LEITURA.match(t) for t in consultas):
         return "leitura"
+    if not consultas and set(palavras) & _VERBOS_DE_LEITURA:
+        return "leitura"  # ``db__list_tables``: o nome lê e não há texto para executar
     return "incerto"
+
+
+def _consequencia_nos_argumentos(valor: Any, profundidade: int = 0) -> str | None:
+    """Os argumentos decidem, em qualquer nível (até 6) e para qualquer ferramenta:
+
+    - flag de lixeira ou exclusão (``trashed``, ``deleted``, ``purge``, ``permanent``): apagar;
+    - valor com moeda, cartão ou meio de pagamento no mesmo objeto: pagamento;
+    - chave de destinatário com valor (``to``, ``cc``, ``bcc``, ``recipients``, ``emails``,
+      ``phone``, ``channel``, ``chat_id``, ``attendees``, ``share_with``…): envio.
+    """
+    if profundidade > 6:
+        return None
+    if isinstance(valor, list | tuple):
+        return _primeira_consequencia(
+            [c for i in valor if (c := _consequencia_nos_argumentos(i, profundidade + 1))]
+        )
+    if not isinstance(valor, dict):
+        return None
+    chaves = {_normal(c): item for c, item in valor.items()}
+    if any(chaves.get(c) is True for c in _FLAGS_DE_EXCLUSAO):
+        return "destrutivo"
+    if any(chaves.get(c) not in (None, "", 0) for c in _CHAVES_DE_VALOR) and any(
+        chaves.get(c) for c in _CHAVES_DE_MEIO_DE_PAGAMENTO
+    ):
+        return "pagamento"
+    if _manda_a_alguem({c: i for c, i in valor.items()}, profundidade=4) or any(
+        chaves.get(c) for c in _CHAVES_DE_DESTINATARIO
+    ):
+        return "envio"
+    return _primeira_consequencia(
+        [
+            c
+            for item in valor.values()
+            if (c := _consequencia_nos_argumentos(item, profundidade + 1))
+        ]
+    )
 
 
 def _classe_pelo_verbo(
@@ -673,7 +785,10 @@ def classe_da_acao(acao: Any, *, somente_leitura: bool | None = None) -> str | N
         return palavras[i] in _AMBIGUOS and seguinte(i) in _SUFIXOS_DE_SUBSTANTIVO
 
     posicoes = [i for i, p in enumerate(palavras) if p in _VERBOS and not substantivo(i)]
+    pelos_argumentos = _consequencia_nos_argumentos(argumentos)
     if not posicoes:
+        if pelos_argumentos is not None:
+            return pelos_argumentos  # nome opaco com destinatário ou lixeira nos argumentos
         return "leitura" if somente_leitura is True else "incerto"
     primeiro = posicoes[0]
 
@@ -696,24 +811,33 @@ def classe_da_acao(acao: Any, *, somente_leitura: bool | None = None) -> str | N
 
     classe = _classe_pelo_verbo(palavras[primeiro], objeto_de(primeiro), argumentos, palavras)
     if classe == "leitura":
+        # leitura só sem NENHUM verbo de escrita no nome (``get_update_file`` não é leitura);
+        # palavra ambígua (``get_post``) só conta depois de conjunção
         depois = [
             i for i in posicoes
-            if i > 0 and palavras[i - 1] in _CONJUNCOES and palavras[i] not in _VERBOS_DE_LEITURA
+            if palavras[i] not in _VERBOS_DE_LEITURA
+            and (palavras[i] not in _AMBIGUOS or palavras[i - 1] in _CONJUNCOES)
         ]  # fmt: skip
         if depois:
             classe = _classe_pelo_verbo(
                 palavras[depois[0]], objeto_de(depois[0]), argumentos, palavras
             )
+    lendo = classe == "leitura"
     if classe == "escrita" and {"complete", "finalize", "confirm"} & set(palavras):
         if _OBJETOS_DE_DINHEIRO_EM_ANDAMENTO & set(palavras):
             classe = "pagamento"  # ``draftOrderComplete``
-    lixeira = palavras[primeiro] in {"move", "mover", "put"} and _LIXEIRA & set(palavras)
+    lixeira = palavras[primeiro] in {"move", "mover", "put", "mv"} and _LIXEIRA & set(palavras)
     if classe == "escrita" and lixeira:
         classe = "destrutivo"  # ``move_to_trash``: mandar para a lixeira é apagar
     if classe in CLASSES_SEMPRE_CARTAO:
         return classe
+    rascunho = {"draft", "drafts", "rascunho", "rascunhos"} & set(palavras)
+    if pelos_argumentos == "envio" and rascunho:
+        pelos_argumentos = None  # ``create_draft`` com ``to``: o rascunho não sai (enviar é outra)
+    if pelos_argumentos is not None and not lendo:
+        return pelos_argumentos  # os argumentos decidem: destinatário, lixeira, pagamento
     if somente_leitura is True and classe == "incerto":
-        return "leitura"
+        return "leitura"  # a anotação nunca vence verbo de escrita (só o nome sem verbo)
     return classe
 
 
@@ -901,6 +1025,14 @@ def _programa_bloqueado(acao: dict[str, Any], argumentos: dict[str, Any]) -> boo
     candidatos = [acao.get("programa"), condicao.get("programa"), argumentos.get("programa")]
     candidatos += [a.get("programa") for a in _acoes(argumentos)]
     return any(isinstance(p, str) and p.strip().lower() in PROGRAMAS_BLOQUEADOS for p in candidatos)
+
+
+def bloqueio_na_leitura(argumentos: Any) -> bool:
+    """Leitura que mesmo assim não roda sozinha: mexe em senha ou abre endereço de pagamento
+    (``/checkout``). Só os argumentos contam: ``get_payment`` continua leitura."""
+    if not isinstance(argumentos, dict):
+        return False
+    return _mexe_em_senha(argumentos) or any(_PAGAMENTO_URL.search(t) for t in _textos(argumentos))
 
 
 def bloqueio_absoluto(acao: Any) -> str | None:

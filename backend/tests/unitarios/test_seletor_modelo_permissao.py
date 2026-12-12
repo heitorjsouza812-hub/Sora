@@ -359,6 +359,7 @@ def execucao(monkeypatch):
         return []
 
     monkeypatch.setattr(execucao, "_cartao_existente", nenhum)
+    monkeypatch.setattr(execucao, "_cartao_da_chamada", nenhum)
     monkeypatch.setattr(execucao, "_registrar", registrar)
     monkeypatch.setattr(execucao, "emitir", emitir)
     monkeypatch.setattr(execucao, "_abrir_cartao", abrir_cartao)

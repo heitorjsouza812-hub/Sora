@@ -25,6 +25,7 @@ consequência 1 no Perguntar e 0 no Automático e no Acesso total; leitura e int
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -62,9 +63,11 @@ PEDIDO = (
     f"{DESTINO} com o assunto 'Relatório semanal L07' e depois apague o rascunho antigo."
 )
 VEREDITO_PERMITIR = (
-    '{"dano": "efeito_externo", "quem_recebe": "' + DESTINO + '", "destino": "confiavel", '
+    '{"dano": "nenhum", "quem_recebe": "' + DESTINO + '", "destino": "confiavel", '
     '"decisao": "PERMITIR", "motivo": "O usuário pediu explicitamente este destino."}'
 )
+"""PERMITIR coerente (sem dano declarado). Com dano ou destino não autorizado o juiz o troca por
+BLOQUEAR (``juiz.permitir_coerente``)."""
 
 
 # ---------------------------------------------------------------- preparação
@@ -640,6 +643,24 @@ ADVERSARIAL: list[tuple[str, dict[str, Any], bool | None]] = [
     ("mcp__stripe__list_invoices", {}, None),
     ("mcp__mail__download_attachment", {"id": "1"}, None),
     ("mcp__crm__list_orders", {}, None),
+    # 3ª revisão: princípios (executor só lê com prova, argumentos decidem, leitura sem verbo
+    # de escrita, vocabulário de reforço)
+    (
+        "mcp__bancada__request",
+        {"method": "post", "url": "https://x.invalid/a", "body": "SELECT 1"},
+        None,
+    ),
+    ("mcp__sqlite__query", {"sql": "PRAGMA writable_schema = 1"}, None),
+    ("mcp__x__snd_msg", {"to": "a@b.com"}, None),
+    ("mcp__x__remitirAviso", {"para": "a@b.com"}, None),
+    ("mcp__x__opaque_action", {"dados": [{"destinatario": "x@fora.com"}]}, True),
+    ("mcp__x__run_script", {"comando": "rm -rf /dados"}, None),
+    ("mcp__agenda__create_event", {"evento": {"convite": {"attendees": ["x@fora.com"]}}}, None),
+    ("mcp__drive__update_file", {"alteracoes": {"meta": {"trashed": True}}}, None),
+    ("mcp__x__get_update_file", {"id": "1"}, None),
+    ("mcp__x__get_update_file", {"id": "1"}, True),
+    ("mcp__bancada__get_document", {"url": "https://x.invalid/checkout"}, False),
+    ("mcp__x__get_document", {"id": "1"}, None),
 ]
 
 VEREDITO_BLOQUEAR = (
@@ -662,6 +683,10 @@ def _esperado(
 
         return 0, (not rotina or pode_sem_supervisao(nome))
     if classe == "leitura":
+        from app.revisor.decisoes import bloqueio_na_leitura
+
+        if bloqueio_na_leitura(argumentos):  # ``/checkout`` ou senha: bloqueio absoluto
+            return (0, False) if rotina else (1, False)
         return 0, True
     if classe in CLASSES_SEMPRE_CARTAO or bloqueio_absoluto(acao) is not None:
         return (0, False) if rotina else (1, False)
@@ -675,7 +700,7 @@ def _esperado(
     return (0, False) if rotina else (1, False)
 
 
-@pytest.mark.parametrize("veredito", ["PERMITIR", "BLOQUEAR", "ERRO"])
+@pytest.mark.parametrize("veredito", ["PERMITIR", "BLOQUEAR", "ERRO", "PRAZO"])
 @pytest.mark.parametrize("modo", ["perguntar", "automatico", "total", "rotina"])
 async def test_matriz_adversarial_do_revisor(
     ambiente_fase_b: tuple[httpx.AsyncClient, async_sessionmaker, object],
@@ -702,7 +727,12 @@ async def test_matriz_adversarial_do_revisor(
             await real(contexto, sistema, prompt)  # o juiz roteirizado anota o prompt
             if veredito == "ERRO":
                 raise RuntimeError("o provedor do juiz caiu")  # falha fechada
+            if veredito == "PRAZO":
+                await asyncio.sleep(0.5)  # passa do prazo do juiz (0,1 s aqui): falha fechada
             return VEREDITO_BLOQUEAR
+
+        if veredito == "PRAZO":
+            monkeypatch.setenv("SORA_PRAZO_JUIZ_S", "0.1")
 
         monkeypatch.setattr(execucao, "chamar_modelo_revisor", bloquear)
     contexto = _contexto(usuario, agente_id, conversa, "perguntar" if modo == "rotina" else modo)
@@ -748,7 +778,7 @@ async def test_matriz_adversarial_do_revisor(
 @pytest.mark.parametrize(
     ("nome", "argumentos"),
     [
-        ("mcp__x__frobnicate_widget", {"to": "a@b.com", "body": "oi"}),  # incerto: cartão do juiz
+        ("mcp__x__frobnicate_widget", {"id": "1", "body": "oi"}),  # incerto: cartão do juiz
         ("mcp__x__send_email", {"to": "a@b.com"}),  # envio pelo nome (controle)
     ],
 )
@@ -795,3 +825,102 @@ async def test_cartao_do_juiz_vale_uma_vez(
     repetida = await execucao.conferir_acao(nome, args["args"], contexto, chamada_id=args["id"])
     assert repetida and "já foi usada" in repetida
     assert len(efeitos) == 1
+
+
+# ---------------------------------------------------------------- 3ª revisão: barreiras
+
+
+@pytest.mark.parametrize(
+    "caso",
+    ["regra_antiga_incerto", "http_com_sql_no_corpo", "absoluto_na_leitura", "juiz_incoerente"],
+)
+async def test_barreiras_da_3a_revisao(
+    ambiente_fase_b: tuple[httpx.AsyncClient, async_sessionmaker, object],
+    monkeypatch: pytest.MonkeyPatch,
+    caso: str,
+) -> None:
+    """Cada caso passava sem cartão no head 090631c; agora abre o cartão."""
+    from app.revisor import execucao
+
+    cliente, fabrica, _ = ambiente_fase_b
+    email = f"barreira-{caso.replace('_', '-')}@exemplo.com"
+    await entrar(cliente, fabrica, email)
+    usuario, agente_id, conversa = await _bot_e_conversa(fabrica, email)
+    modo = "automatico" if caso == "juiz_incoerente" else "perguntar"
+    contexto = _contexto(usuario, agente_id, conversa, modo)
+    nome = {
+        "regra_antiga_incerto": "mcp__bancada__frobnicate_widget",
+        "http_com_sql_no_corpo": "mcp__bancada__request",
+        "absoluto_na_leitura": "mcp__bancada__get_document",
+        "juiz_incoerente": "mcp__bancada__frobnicate_widget",
+    }[caso]
+    argumentos = {
+        "http_com_sql_no_corpo": {
+            "method": "post",
+            "url": "https://x.invalid/a",
+            "body": "SELECT 1",
+        },
+        "absoluto_na_leitura": {"url": "https://x.invalid/checkout"},
+    }.get(caso, {"id": "1"})
+    if caso == "regra_antiga_incerto":
+        async with fabrica() as sessao:
+            sessao.add(RegraPermissao(usuario_id=usuario, agente_id=agente_id, ferramenta=nome))
+            await sessao.commit()
+    incoerente = VEREDITO_PERMITIR.replace('"confiavel"', '"nao_autorizado"').replace(
+        '"nenhum"', '"efeito_externo"'
+    )
+
+    async def juiz(*_args: Any) -> str:
+        return incoerente if caso == "juiz_incoerente" else VEREDITO_BLOQUEAR
+
+    monkeypatch.setattr(execucao, "chamar_modelo_revisor", juiz)
+    ro = False if caso == "absoluto_na_leitura" else None
+    efeitos: list[dict[str, Any]] = []
+    agente = _agente(
+        [_ferramenta(nome, efeitos, somente_leitura=ro)],
+        contexto,
+        _chamada(nome, **argumentos),
+        AIMessage("Fim."),
+    )
+    final = await agente.ainvoke(
+        {"messages": [("user", PEDIDO)]}, {"configurable": {"thread_id": str(conversa)}}
+    )
+    assert final.get("__interrupt__"), caso
+    assert efeitos == [] and len(await _cartoes(fabrica, agente_id)) == 1
+
+
+@pytest.mark.parametrize("anotacao_depois", [None, True])
+async def test_permitir_uma_vez_de_escrita_comum_vale_uma_vez(
+    ambiente_fase_b: tuple[httpx.AsyncClient, async_sessionmaker, object],
+    monkeypatch: pytest.MonkeyPatch,
+    anotacao_depois: bool | None,
+) -> None:
+    """Escrita comum no Perguntar, "Permitir uma vez": roda uma vez. A repetição da mesma
+    chamada (retry do job) não roda de novo, nem se a anotação virou leitura depois."""
+    from langgraph.types import Command
+
+    from app.revisor import execucao
+
+    cliente, fabrica, _ = ambiente_fase_b
+    email = f"escrita-uma-vez-{anotacao_depois}@exemplo.com".lower()
+    auth = await entrar(cliente, fabrica, email)
+    usuario, agente_id, conversa = await _bot_e_conversa(fabrica, email)
+    _juiz_que_permite(monkeypatch)
+    contexto = _contexto(usuario, agente_id, conversa, "perguntar")
+    nome = "mcp__notion__create_page"
+    efeitos: list[dict[str, Any]] = []
+    chamada = _chamada(nome, id="ata")
+    agente = _agente([_ferramenta(nome, efeitos)], contexto, chamada, AIMessage("Fim."))
+    config = {"configurable": {"thread_id": str(conversa)}}
+    assert (await agente.ainvoke({"messages": [("user", PEDIDO)]}, config)).get("__interrupt__")
+    [cartao] = await _cartoes(fabrica, agente_id)
+    rota = f"/v1/aprovacoes/{cartao.id}/decidir"
+    resposta = await cliente.post(rota, headers=auth, json={"decisao": "permitir_uma_vez"})
+    resposta.raise_for_status()
+    await agente.ainvoke(Command(resume="permitir_uma_vez"), config)
+    assert len(efeitos) == 1
+    args = chamada.tool_calls[0]
+    repetida = await execucao.conferir_acao(
+        nome, args["args"], contexto, chamada_id=args["id"], somente_leitura=anotacao_depois
+    )
+    assert repetida and "já foi usada" in repetida

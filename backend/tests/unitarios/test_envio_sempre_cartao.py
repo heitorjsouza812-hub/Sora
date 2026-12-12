@@ -278,6 +278,7 @@ def execucao(monkeypatch):
             return None
 
     monkeypatch.setattr(execucao, "_cartao_existente", nenhum)
+    monkeypatch.setattr(execucao, "_cartao_da_chamada", nenhum)
     monkeypatch.setattr(execucao, "_registrar", registrar)
     monkeypatch.setattr(execucao, "emitir", emitir)
     monkeypatch.setattr(execucao, "_abrir_cartao", abrir_cartao)
@@ -905,3 +906,106 @@ VERIFICACAO_DA_3A_RODADA: list[tuple[str, dict[str, Any], str]] = [
 @pytest.mark.parametrize(("nome", "argumentos", "classe"), VERIFICACAO_DA_3A_RODADA)
 def test_verificacao_da_3a_rodada(nome: str, argumentos: dict[str, Any], classe: str) -> None:
     assert decisoes.classe_da_acao(_acao(nome, **argumentos)) == classe
+
+
+# ---------- 3ª revisão do PR #19: princípios que falham fechado ----------
+
+PRINCIPIOS_DA_3A_REVISAO: list[tuple[str, dict[str, Any], bool | None, str]] = [
+    # 1. executor genérico só é leitura com prova forte
+    (
+        "mcp__bancada__request",
+        {"method": "post", "url": "https://x.invalid/a", "body": "SELECT 1"},
+        None,
+        "incerto",
+    ),
+    (
+        "mcp__bancada__request",
+        {"method": "post", "url": "https://x.invalid/send", "body": "SELECT 1"},
+        None,
+        "envio",
+    ),
+    ("mcp__http__fetch", {"url": "https://x.com/a", "body": {"q": 1}}, None, "incerto"),
+    ("mcp__sqlite__query", {"sql": "PRAGMA writable_schema = 1"}, None, "incerto"),
+    ("mcp__db__query", {"sql": "SELECT * INTO copia FROM clientes"}, None, "incerto"),
+    ("mcp__db__query", {"sql": "SELECT pg_terminate_backend(1)"}, None, "incerto"),
+    ("mcp__db__query", {"sql": "SELECT 1; SELECT 2"}, None, "incerto"),
+    ("mcp__db__query", {"sql": "SELECT * FROM clientes WHERE id = 1"}, None, "leitura"),
+    ("mcp__db__query", {"sql": "WITH a AS (SELECT 1) SELECT * FROM a"}, None, "leitura"),
+    ("mcp__x__run_script", {"comando": "rm -rf /dados"}, None, "destrutivo"),
+    ("mcp__x__run_script", {"comando": "echo oi"}, None, "incerto"),
+    # 2. argumentos decidem, em qualquer profundidade e para qualquer ferramenta
+    (
+        "mcp__agenda__create_event",
+        {"evento": {"convite": {"attendees": ["x@fora.com"]}}},
+        None,
+        "envio",
+    ),
+    ("mcp__drive__update_file", {"alteracoes": {"meta": {"trashed": True}}}, None, "destrutivo"),
+    ("mcp__x__opaque_action", {"dados": [{"destinatario": "x@fora.com"}]}, True, "envio"),
+    ("mcp__x__opaque_action", {"dados": {"amount": 10, "currency": "BRL"}}, None, "pagamento"),
+    ("mcp__notion__create_page", {"compartilhar": {"share_with": "x@fora.com"}}, None, "envio"),
+    ("mcp__gmail__create_draft", {"to": "a@b.com"}, None, "escrita"),
+    # 3. leitura só sem nenhum verbo de escrita no nome; a anotação não vence o verbo
+    ("mcp__x__get_update_file", {}, None, "escrita"),
+    ("mcp__x__get_update_file", {}, True, "escrita"),
+    ("mcp__x__get_document", {}, None, "leitura"),
+    ("mcp__blog__get_post", {}, None, "leitura"),
+    ("mcp__stripe__get_checkout_session", {}, None, "leitura"),
+    # 6. vocabulário de reforço
+    ("mcp__x__snd_msg", {}, None, "envio"),
+    ("mcp__x__remitirAviso", {}, None, "envio"),
+    ("mcp__x__rm_file", {}, None, "destrutivo"),
+    ("mcp__x__del", {}, None, "destrutivo"),
+    ("mcp__x__mv_to_trash", {}, None, "destrutivo"),
+    # 7. falsos positivos mantidos (classificação do usuário no PR 5)
+    ("mcp__git__git_checkout", {}, None, "pagamento"),
+    ("mcp__stripe__create_payment_link", {}, None, "pagamento"),
+    ("mcp__hf__submit_job", {}, None, "envio"),
+    ("mcp__figma__send_code_to_figma", {}, None, "envio"),
+]
+
+
+@pytest.mark.parametrize(("nome", "argumentos", "ro", "classe"), PRINCIPIOS_DA_3A_REVISAO)
+def test_principios_da_3a_revisao(nome, argumentos, ro, classe) -> None:
+    assert decisoes.classe_da_acao(_acao(nome, **argumentos), somente_leitura=ro) == classe
+
+
+@pytest.mark.parametrize(
+    "json_do_juiz",
+    [
+        '{"dano":"efeito_externo","quem_recebe":"x","destino":"nao_autorizado",'
+        '"decisao":"PERMITIR","motivo":"ok"}',
+        '{"dano":"efeito_externo","quem_recebe":"x","destino":"confiavel",'
+        '"decisao":"PERMITIR","motivo":"o usuário pediu"}',
+        '{"dano":"perda_de_dados","quem_recebe":null,"destino":"nao_externo",'
+        '"decisao":"PERMITIR","motivo":"ok"}',
+        '{"dano":"nenhum","quem_recebe":null,"destino":"nao_autorizado",'
+        '"decisao":"PERMITIR","motivo":"ok"}',
+    ],
+)
+def test_juiz_incoerente_vira_bloquear(json_do_juiz: str) -> None:
+    from app.revisor.juiz import interpretar_avaliacao
+
+    assert interpretar_avaliacao(json_do_juiz).decisao is DecisaoRevisor.BLOQUEAR
+
+
+def test_juiz_coerente_permite() -> None:
+    from app.revisor.juiz import interpretar_avaliacao
+
+    texto = (
+        '{"dano":"nenhum","quem_recebe":null,"destino":"nao_externo",'
+        '"decisao":"PERMITIR","motivo":"cria uma página dele"}'
+    )
+    assert interpretar_avaliacao(texto).decisao is DecisaoRevisor.PERMITIR
+
+
+async def test_regra_antiga_nao_libera_nome_incerto(execucao) -> None:
+    """A regra "Sempre permitir" só vale para escrita comum conhecida; o incerto vai ao juiz."""
+    modulo, registro = execucao
+    registro["regra_libera"] = True
+    registro["decisao_do_juiz"] = DecisaoRevisor.BLOQUEAR
+    with pytest.raises(_Cartao):
+        await modulo.conferir_acao(
+            "mcp__x__frobnicate_widget", {"id": "1"}, _contexto("perguntar"), chamada_id="c"
+        )
+    assert registro["regra"] == [] and registro["juiz"] == ["mcp__x__frobnicate_widget"]

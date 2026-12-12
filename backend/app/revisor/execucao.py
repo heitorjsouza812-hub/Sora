@@ -205,6 +205,30 @@ async def _cartao_existente(
         return cartao.id, cartao.status, gravada
 
 
+async def _cartao_da_chamada(
+    contexto: ContextoFerramenta, chamada_id: str
+) -> tuple[UUID, StatusAprovacao, dict[str, Any]] | None:
+    """Cartão já aberto para esta ``chamada_id`` (qualquer classe ou anotação de agora): na
+    retomada e na repetição vale o que ficou gravado, nunca a classificação de novo."""
+    if not chamada_id:
+        return None
+    async with abrir_sessao() as sessao:
+        cartao = await sessao.scalar(
+            select(Aprovacao)
+            .where(
+                Aprovacao.usuario_id == contexto.usuario_id,
+                Aprovacao.agente_id == contexto.agente_id,
+                Aprovacao.etapa_id == contexto.etapa_id,
+                Aprovacao.acao["chamada_id"].astext == chamada_id,
+            )
+            .order_by(Aprovacao.expira_em.desc())
+            .limit(1)
+        )
+        if cartao is None or not isinstance(cartao.acao, dict):
+            return None
+        return cartao.id, cartao.status, cartao.acao
+
+
 async def _abrir_cartao(
     contexto: ContextoFerramenta,
     acao: dict[str, Any],
@@ -414,8 +438,19 @@ async def conferir_acao(
     externa = classe is not None
     obrigatorio = classe if classe in CLASSES_SEMPRE_CARTAO else None
     sempre = obrigatorio is not None
+    if externa:
+        gravado = await _cartao_da_chamada(contexto, chamada_id)
+        if gravado is not None:  # retomada ou repetição: vale o cartão, não a anotação de agora
+            proposta = await _preparar_acao(nome, argumentos, contexto)
+            return await _usar_cartao(
+                contexto, proposta, rotulo_do_passo(nome, argumentos), *gravado
+            )
     if classe == "leitura":
-        return None  # leitura conhecida nunca pede cartão, nem na rotina
+        from app.revisor.decisoes import bloqueio_na_leitura
+
+        if not bloqueio_na_leitura(argumentos):
+            return None  # leitura conhecida nunca pede cartão, nem na rotina
+        classe = "incerto"  # leitura que abre ``/checkout`` ou mexe em senha: cartão
     if contexto.sem_supervisao and (
         sempre or (not externa and not pode_sem_supervisao(nome, somente_leitura=somente_leitura))
     ):
@@ -472,7 +507,13 @@ async def conferir_acao(
                 # escrita comum conhecida: o Acesso total faz direto, sem juiz
                 await anunciar_aprovacao_automatica(contexto, nome, modo, resumo, proposta)
                 return None
-            if perguntar and not executor_generico(nome_real(proposta.model_dump(mode="json"))):
+            # regra "Sempre permitir" antiga: só para escrita comum CONHECIDA; o nome incerto
+            # passa sempre pelo juiz
+            if (
+                perguntar
+                and classe == "escrita"
+                and not executor_generico(nome_real(proposta.model_dump(mode="json")))
+            ):
                 async with abrir_sessao() as sessao:
                     liberada = await regra_permite(
                         sessao, contexto.usuario_id, contexto.agente_id, proposta
@@ -560,6 +601,20 @@ async def conferir_acao(
         # ao retomar ou repetir, vale a ação gravada no cartão (com a marca do juiz, se houver)
         aprovacao_id, status, acao = existente
 
+    return await _usar_cartao(contexto, proposta, resumo, aprovacao_id, status, acao)
+
+
+async def _usar_cartao(
+    contexto: ContextoFerramenta,
+    proposta: AcaoProposta,
+    resumo: str,
+    aprovacao_id: UUID,
+    status: StatusAprovacao,
+    acao: dict[str, Any],
+) -> str | None:
+    """Decisão do cartão e uso único. Vale para **todo** cartão (consequência, juiz, escrita
+    comum com "Permitir uma vez", interna): consumido uma vez, não libera a mesma chamada de
+    novo. ``acao`` é a gravada no cartão, quando ele já existia."""
     if status is StatusAprovacao.PENDENTE:
         decisao = interrupt({"tipo": "aprovacao", "aprovacao_id": str(aprovacao_id)})
     elif status is StatusAprovacao.PERMITIDA:
@@ -568,40 +623,33 @@ async def conferir_acao(
         decisao = DecisaoAprovacao.NEGAR
     if str(decisao) in (DecisaoAprovacao.NEGAR.value, StatusAprovacao.NEGADA.value, "expirada"):
         return NEGADO
-    from app.revisor.decisoes import cartao_sempre, e_envio
+    from app.modelos.tabelas import RegistroAcao
+    from app.revisor.acoes import registrar_acao
+    from app.revisor.decisoes import e_envio
 
     envio = e_envio(acao)
-    if envio or cartao_sempre(acao):
-        from app.modelos.tabelas import RegistroAcao
-        from app.revisor.acoes import registrar_acao
-
-        # A reserva é confirmada antes da chamada externa. Se o destino recebeu o envio (ou a
-        # ação destrutiva rodou) e a resposta se perdeu, uma repetição deste job não repete.
-        async with abrir_sessao() as sessao:
-            decisao_gravada = await sessao.scalar(
-                select(Aprovacao.status).where(Aprovacao.id == aprovacao_id).with_for_update()
-            )
-            if decisao_gravada != StatusAprovacao.PERMITIDA:
-                return NEGADO
-            usado = await sessao.scalar(
-                select(RegistroAcao.id).where(RegistroAcao.aprovacao_id == aprovacao_id).limit(1)
-            )
-            if usado:
-                if envio:
-                    return (
-                        "Esta aprovação de envio já foi usada. "
-                        "Confira o destino antes de continuar."
-                    )
-                return "Esta aprovação já foi usada. Confira o resultado antes de repetir a ação."
-            await registrar_acao(
-                sessao,
-                contexto.usuario_id,
-                contexto.agente_id,
-                contexto.etapa_id,
-                proposta,
-                resumo,
-                aprovacao_id,
-            )
-    else:
-        await _registrar(contexto, proposta, resumo, aprovacao_id)
+    # A reserva é confirmada antes da chamada externa. Se o efeito aconteceu e a resposta se
+    # perdeu, uma repetição deste job (ou uma retomada do nó) não repete.
+    async with abrir_sessao() as sessao:
+        decisao_gravada = await sessao.scalar(
+            select(Aprovacao.status).where(Aprovacao.id == aprovacao_id).with_for_update()
+        )
+        if decisao_gravada != StatusAprovacao.PERMITIDA:
+            return NEGADO
+        usado = await sessao.scalar(
+            select(RegistroAcao.id).where(RegistroAcao.aprovacao_id == aprovacao_id).limit(1)
+        )
+        if usado:
+            if envio:
+                return "Esta aprovação de envio já foi usada. Confira o destino antes de continuar."
+            return "Esta aprovação já foi usada. Confira o resultado antes de repetir a ação."
+        await registrar_acao(
+            sessao,
+            contexto.usuario_id,
+            contexto.agente_id,
+            contexto.etapa_id,
+            proposta,
+            resumo,
+            aprovacao_id,
+        )
     return None

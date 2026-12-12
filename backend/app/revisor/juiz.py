@@ -115,7 +115,18 @@ def interpretar_avaliacao(texto: str) -> AvaliacaoRevisor:
     except (SaidaInvalida, ValidationError, ValueError):
         return bloqueio("O revisor não respondeu num formato válido.")
     motivo = " ".join(avaliacao.motivo.split()).replace("—", "-")
-    return avaliacao.model_copy(update={"motivo": _cortar(motivo, MAX_CARACTERES_MOTIVO)})
+    avaliacao = avaliacao.model_copy(update={"motivo": _cortar(motivo, MAX_CARACTERES_MOTIVO)})
+    if avaliacao.decisao is DecisaoRevisor.PERMITIR and not permitir_coerente(avaliacao):
+        # PERMITIR com dano declarado ou destino não autorizado: veredito incoerente, BLOQUEAR
+        return avaliacao.model_copy(update={"decisao": DecisaoRevisor.BLOQUEAR})
+    return avaliacao
+
+
+def permitir_coerente(avaliacao: AvaliacaoRevisor) -> bool:
+    """PERMITIR só vale sem nenhum sinal de consequência no próprio JSON: ``dano`` ``nenhum`` e
+    ``destino`` diferente de ``nao_autorizado`` (prompt ``revisor_acoes.v2``: efeito externo,
+    vazamento, perda de dados… são BLOQUEAR). Falha fechada."""
+    return avaliacao.dano is Dano.NENHUM and avaliacao.destino is not Destino.NAO_AUTORIZADO
 
 
 async def avaliar_acao(
