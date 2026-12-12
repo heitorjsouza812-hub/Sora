@@ -568,9 +568,9 @@ def _classe_do_executor(palavras: list[str], argumentos: dict[str, Any]) -> str:
 
     Nunca é leitura sem prova forte: HTTP GET/HEAD sem corpo para destino que não é de envio, ou
     SQL de uma instrução só de leitura (``_sql_so_de_leitura``), ou consulta de leitura pura
-    (GraphQL ``query``, Cypher ``MATCH … RETURN``, ``find`` de banco de documentos). O resto é consequência
-    quando os argumentos provam (``DELETE``, ``rm``, endereço de envio ou de pagamento) e, sem
-    prova, ``incerto`` (o juiz decide). Nunca oferece "Sempre permitir".
+    (GraphQL ``query``, Cypher ``MATCH … RETURN``, ``find`` de banco de documentos). O resto é
+    consequência quando os argumentos provam (``DELETE``, ``rm``, endereço de envio ou de
+    pagamento) e, sem prova, ``incerto`` (o juiz decide). Nunca oferece "Sempre permitir".
     """
     pelo_nome = _primeira_consequencia(
         [

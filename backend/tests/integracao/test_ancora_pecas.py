@@ -245,7 +245,7 @@ async def test_instrucoes_pedem_cartao_e_so_gravam_depois_de_aprovar(
     from app.core.config import obter_configuracao
 
     cliente, fabrica, _ = ambiente_fase_b
-    await entrar(cliente, fabrica, "ancora-cartao@exemplo.com")
+    auth = await entrar(cliente, fabrica, "ancora-cartao@exemplo.com")
     usuario_id, agente_id, conversa_id = await _agente_e_conversa(
         fabrica, "ancora-cartao@exemplo.com"
     )
@@ -285,6 +285,11 @@ async def test_instrucoes_pedem_cartao_e_so_gravam_depois_de_aprovar(
         async with fabrica() as sessao:
             cartao = await sessao.scalar(select(Aprovacao).where(Aprovacao.agente_id == agente_id))
             aprovacao_id = cartao.id
+        # a decisão fica gravada pela rota antes de o agente retomar (como no produto: o
+        # cartão só libera o que está ``permitida`` no banco, e uma vez só)
+        decidir = f"/v1/aprovacoes/{aprovacao_id}/decidir"
+        resposta = await cliente.post(decidir, headers=auth, json={"decisao": "permitir_uma_vez"})
+        assert resposta.status_code == 204, resposta.text
         resultado = await montar_e_rodar_agente(
             contexto=contexto(), modelos=[_modelo_roteirizado(AIMessage(content="ok"))],
             checkpointer=checkpointer, resposta="permitir_uma_vez",
