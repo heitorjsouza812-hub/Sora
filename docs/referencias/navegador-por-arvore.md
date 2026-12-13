@@ -1,6 +1,6 @@
-# agent-desktop → navegador da Sora
+# Navegador por árvore da Sora
 
-O [agent-desktop](https://github.com/vercel-labs/agent-desktop) (Vercel Labs, Rust, Apache 2.0) é uma ferramenta de linha de comando para agentes de IA usarem **apps de desktop** (macOS, Windows, Linux) pela árvore de acessibilidade do sistema: o agente tira uma "foto" da árvore, recebe uma ref para cada elemento acionável, age numa ref e confere de novo. Sem pixels e sem adivinhar coordenadas.
+O navegador por árvore foi adaptado de uma ferramenta de código aberto (Rust, Apache 2.0): uma linha de comando para agentes de IA usarem **apps de desktop** (macOS, Windows, Linux) pela árvore de acessibilidade do sistema: o agente tira uma "foto" da árvore, recebe uma ref para cada elemento acionável, age numa ref e confere de novo. Sem pixels e sem adivinhar coordenadas.
 
 Em 2026-11-01 o Heitor pediu para trazer isso para a parte de **navegador** da Sora. Olhamos o código (commit `9eb9b29`, 2026-10-31), a documentação e as habilidades deles e escrevemos a nossa versão: o mesmo modelo de trabalho, com o Chromium da Sora como alvo no lugar dos apps do sistema.
 
@@ -8,11 +8,11 @@ Em 2026-11-01 o Heitor pediu para trazer isso para a parte de **navegador** da S
 
 Apache 2.0: permite copiar, adaptar e usar comercialmente, desde que o aviso de licença vá junto e que se diga o que mudou. Por isso:
 
-- a licença deles está em [`agent-desktop-LICENSE.txt`](agent-desktop-LICENSE.txt);
-- todo arquivo derivado diz no topo que é ideia do agent-desktop, com o link;
+- a atribuição e o texto da licença estão em [`AVISOS-DE-LICENCA.md`](AVISOS-DE-LICENCA.md);
+- todo arquivo derivado diz no topo que foi adaptado de código de terceiros sob Apache-2.0, apontando para os avisos de licença;
 - esta página lista o que foi trazido e o que mudou.
 
-**Nada foi copiado literalmente.** O original é Rust falando com as APIs de acessibilidade do sistema; o nosso é Python + JavaScript falando com o DOM pelo Playwright. A documentação e o prompt dos agentes foram escritos em PT-BR por nós. Conferido em 2026-11-01: nenhum trecho de 60 caracteres dos arquivos novos aparece nos fontes (`.rs`, `.md`, `.ts`, `.js`) do agent-desktop.
+**Nada foi copiado literalmente.** O original é Rust falando com as APIs de acessibilidade do sistema; o nosso é Python + JavaScript falando com o DOM pelo Playwright. A documentação e o prompt dos agentes foram escritos em PT-BR por nós. Conferido em 2026-11-01: nenhum trecho de 60 caracteres dos arquivos novos aparece nos fontes (`.rs`, `.md`, `.ts`, `.js`) da ferramenta original.
 
 ## Estado na etapa 4 (passo 6)
 
@@ -20,7 +20,7 @@ O navegador por árvore está ligado ao worker no ramo `etapa4-pecas`. `MotorPla
 
 ## O que entrou na Sora (`backend/app/navegador/arvore/`)
 
-| Ideia no agent-desktop | Na Sora | Como ficou |
+| Ideia na ferramenta original | Na Sora | Como ficou |
 |---|---|---|
 | Snapshot da árvore de acessibilidade, com ref só no que dá para acionar | `pagina.js` (`observar`), `motor.py` (`observar`) | Papel (ARIA), nome acessível, valor e estados calculados no DOM, inclusive shadow DOM aberto. Ref para controles, rolagem e elementos clicáveis sem papel; foco sozinho não ganha ref. Títulos ficam como contexto. |
 | Refs qualificadas pelo snapshot (`@s8f3k2p9:e8`); ref solta é recusada | `refs.py` | `@sXXXXXXX:eN`. `@e7` → `ARGUMENTOS_INVALIDOS`. Cada aba guarda as 8 últimas leituras; leitura velha → `LEITURA_NAO_ENCONTRADA`. |
@@ -51,7 +51,7 @@ O navegador por árvore está ligado ao worker no ramo `etapa4-pecas`. `MotorPla
 
 `navegador_observar`, `navegador_procurar`, `navegador_elemento`, `navegador_esperar` (livres: só leem), `navegador_acao`, `navegador_tecla`, `navegador_lote` (passam pelo revisor) estão no catálogo ativo. O painel Trabalho recebe rastro, URL, título, aba e captura; o texto digitado nunca aparece no rótulo. `ServicoArvore` liga as ferramentas às abas do navegador persistente (`app/navegador/abas.py`): sem `aba_id`, usa a última aba do agente; aba que o usuário **assumiu** → `POLITICA_NEGADA`.
 
-As ferramentas antigas `navegador_ler` e `navegador_agir` (do Rakazo) continuam no código por compatibilidade, mas não são oferecidas pelo worker.
+As ferramentas antigas `navegador_ler` e `navegador_agir` (das [peças portadas](pecas-portadas.md)) continuam no código por compatibilidade, mas não são oferecidas pelo worker.
 
 ### O que o passo 6 acrescentou
 

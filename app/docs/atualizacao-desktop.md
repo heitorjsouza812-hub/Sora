@@ -1,6 +1,6 @@
 # Atualização automática do app de desktop
 
-Onda 1, 2026-11-20. Ideia vista no OpenBot (`docs/referencias/openbot-comparativo.md`), feita do
+Onda 1, 2026-11-20. Ideia vista num projeto de referência (`docs/referencias/pecas-de-equipe-comparativo.md`), feita do
 zero com o plugin oficial de atualização do Tauri.
 
 ## Como funciona

@@ -4,7 +4,7 @@ Pedido do Heitor em 2026-11-02 e decisões de 2026-11-04. Ramo `etapa5-interface
 
 ## Por que
 
-A interface atual (projetos com plano, cartões de etapa e "Aprovar e publicar") ficou confusa. A referência de experiência é o **Grok Bot** (xAI) e o **OpenBot**: bots persistentes criados por conversa, grupos de bots com um chefe de equipe, cartões de aprovação no lugar de "publicar". **Só a ideia:** o Grok Bot é proprietário e o OpenBot é PolyForm Noncommercial; nenhum texto, código, ícone ou imagem deles entra no repositório.
+A interface atual (projetos com plano, cartões de etapa e "Aprovar e publicar") ficou confusa. As referências de experiência são **apps do mesmo nicho**: bots persistentes criados por conversa, grupos de bots com um chefe de equipe, cartões de aprovação no lugar de "publicar". **Só a ideia:** um é proprietário e o outro tem licença não comercial; nenhum texto, código, ícone ou imagem deles entra no repositório.
 
 ## Decisões (Heitor, 2026-11-04)
 

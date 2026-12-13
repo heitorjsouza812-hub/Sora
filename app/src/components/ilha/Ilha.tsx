@@ -1,4 +1,4 @@
-// Ilha da Sora (adaptação do Coucou): pílula preta no topo com a Sora e os bots trabalhando.
+// Ilha da Sora (adaptação da referência da ilha flutuante): pílula preta no topo com a Sora e os bots trabalhando.
 // Etapa 5 — "Ilha só fora do app": esta janela React só existe dentro da janela dedicada "ilha" do
 // app de desktop (Tauri mostra/oculta essa janela nativa pelo foco da "main", ver src-tauri/src/lib.rs).
 // Dentro do app principal e no navegador este componente nunca desenha nada (`desktop` não vem true).

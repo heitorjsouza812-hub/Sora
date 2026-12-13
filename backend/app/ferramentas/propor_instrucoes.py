@@ -1,7 +1,8 @@
 """Ferramenta ``propor_instrucoes``: o agente propõe trocar as PRÓPRIAS instruções, com motivo,
 e o usuário aprova num cartão.
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``propose_instructions_update``
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``propose_instructions_update``
 em ``adapters/src/builtin-tools.ts`` e ``core/src/instruction-diff.ts``.
 
 Protege a personalidade: nenhum agente reescreve a própria identidade (nem a de outro)

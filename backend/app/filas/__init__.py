@@ -1,9 +1,9 @@
 """Fila FIFO de mensagens por agente, com pausa, retomada, cancelamento e recuperação após queda.
 
-Ideia vista no OpenBot (github.com/nightly-labs/openbot, PolyForm Noncommercial): cada agente
+Ideia vista num projeto de referência (licença não comercial): cada agente
 tem a própria fila; o que chega enquanto ele trabalha espera a vez, e o usuário pode pausar,
 cancelar ou editar o que ainda não começou. **Nenhum código foi copiado**; esta é uma
-implementação própria da Sora — veja ``docs/referencias/openbot.md``.
+implementação própria da Sora — veja ``docs/referencias/pecas-de-equipe.md``.
 
 Regras da Sora:
 

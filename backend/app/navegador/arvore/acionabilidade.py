@@ -12,7 +12,7 @@ Checagens (cada uma ``passou``, ``falhou`` ou ``desconhecido``):
 (o ponto ficou fora da janela, por exemplo) o estado é ``desconhecido`` e a ação segue; só
 falha com prova de que outro elemento está por cima, e então diz qual.
 
-Ideia do agent-desktop (github.com/vercel-labs/agent-desktop, Apache-2.0): "actionability
+Ideia de um projeto de referência sob Apache-2.0: "actionability
 battery", "auto-wait" e "occlusion gate". As regras e os nomes daqui são da Sora.
 """
 

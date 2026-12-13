@@ -1,9 +1,9 @@
 """Monitor de contexto por agente, com compactação automática antes de a janela encher.
 
-Ideia vista no OpenBot (github.com/nightly-labs/openbot, PolyForm Noncommercial): cada agente
+Ideia vista num projeto de referência (licença não comercial): cada agente
 mostra o quanto da janela de contexto já usou, e o sistema compacta a conversa antes de o modelo
 recusar o pedido. **Nenhum código foi copiado** (a licença deles não permite uso comercial);
-esta é uma implementação própria da Sora — veja ``docs/referencias/openbot.md``.
+esta é uma implementação própria da Sora — veja ``docs/referencias/pecas-de-equipe.md``.
 
 Como funciona na Sora:
 

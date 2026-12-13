@@ -35,7 +35,7 @@ Decisões do Heitor, já tomadas:
 - Em produção, o backend **recusa subir** o navegador se não houver endpoint remoto configurado (nada de Chromium local como fallback). Em dev, o Chromium local continua permitido.
 - Prova com Docker real: de dentro do contêiner do navegador, `postgres`, `redis`, `169.254.169.254` e um nome que resolve para IP privado falham (HTTP e WebSocket), e um site público funciona. Deixe isso num script em `infra/scripts/`.
 
-Escopo: `backend/app/revisor/politica.py`, `backend/app/navegador/**`, `backend/app/core` (só a config do navegador), `infra/**`, testes correspondentes, `docs/referencias/openbot.md` (atualizar "Antes de ligar em produção").
+Escopo: `backend/app/revisor/politica.py`, `backend/app/navegador/**`, `backend/app/core` (só a config do navegador), `infra/**`, testes correspondentes, `docs/referencias/pecas-de-equipe.md` (atualizar "Antes de ligar em produção").
 
 ## Fase B: motor (passos 1 a 4)
 
@@ -63,7 +63,7 @@ A Cerca segue na Fase A ao mesmo tempo, no navegador e na infra. Todos usam a me
 
 **Contrato entre eles:** Trilho enfileira `planejar_cadeia`/`executar_etapa` e lê as tabelas; Motor grava estados e emite eventos pelo `app/eventos`; Ferramentas recebem o contexto de `ferramentas/base.py`. Mudou algo do contrato? Registre em `.maestri/contrato-etapa3.md` e avise os outros dois.
 
-**Não entra nesta etapa:** ligar as peças de Rakazo, OpenBot e navegador por árvore (passo 6), e `app/api/equipe.py`.
+**Não entra nesta etapa:** ligar as peças portadas, as peças de equipe e o navegador por árvore (passo 6), e `app/api/equipe.py`.
 
 **Pronto da fase B:** teste de integração com Docker e `SORA_MODELO_FALSO=1`: `POST` de mensagem → eventos SSE do plano, dos agentes e das etapas → entrega → cadeia `concluida`.
 

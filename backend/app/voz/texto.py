@@ -1,6 +1,7 @@
 """Texto do agente → frase que uma voz consegue ler.
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``core/src/speech-text.ts``
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``core/src/speech-text.ts``
 (``speakable``, ``toUtterances``, ``splitLong``), traduzido para PT-BR.
 
 Fala a prosa, dá nome aos artefatos e joga fora a sintaxe: bloco de código vira "(um bloco

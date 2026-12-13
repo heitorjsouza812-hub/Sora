@@ -1,6 +1,7 @@
 """Canal Telegram: webhook, vínculo da conta e envio de mensagens pela Bot API.
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``messaging-platforms.ts``
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``messaging-platforms.ts``
 (``TELEGRAM_BOT_TOKEN`` + segredo do webhook; só modo webhook, nunca long-poll) e
 ``messaging-delivery.ts`` (entrega idempotente e cortada no limite do canal).
 

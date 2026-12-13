@@ -1,9 +1,10 @@
 """Canais de mensagem fora do app (fase 3): a mesma Sora, com as mesmas conversas, falando por
 outro aplicativo. Hoje: Telegram (``telegram.py``).
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``messaging-platforms.ts``,
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``messaging-platforms.ts``,
 ``messaging-delivery.ts``, ``messaging-context.ts`` e ``core/src/messaging-prompts.ts``.
-O Rakazo usa um SDK de terceiros; aqui a Bot API do Telegram é chamada direto pelo ``httpx``.
+A origem usa um SDK de terceiros; aqui a Bot API do Telegram é chamada direto pelo ``httpx``.
 
 Novos canais (WhatsApp Cloud API, Discord…) seguem o mesmo formato: conferir a origem do
 webhook, converter em ``MensagemRecebida``, responder em texto simples cortado no limite do

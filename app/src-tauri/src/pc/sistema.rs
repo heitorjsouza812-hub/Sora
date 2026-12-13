@@ -1,7 +1,7 @@
 //! O PC de verdade (Windows): captura da tela principal, janelas de topo, árvore de UI Automation
 //! da janela em foco, campo de senha (`IsPassword`) e entrada por `SendInput`.
 //!
-//! Ideia do agent-desktop (Apache-2.0, `docs/referencias/agent-desktop.md`): observar a janela como
+//! Ideia de um projeto de referência (Apache-2.0, `docs/referencias/navegador-por-arvore.md`): observar a janela como
 //! árvore de elementos com refs. Nada copiado; reescrito para UI Automation.
 //!
 //! Toda entrada injetada leva `MARCA_SORA` em `dwExtraInfo` e a flag "injetada" do Windows: é assim

@@ -1,6 +1,7 @@
 """Nomes de ferramenta que todos os provedores aceitam (``^[a-zA-Z0-9_-]{1,64}$``).
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``normalizeAgentToolName``,
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``normalizeAgentToolName``,
 ``normalizeAgentToolNames`` e ``toAgentTools`` em ``adapters/src/pi-runtime.ts``.
 
 O nome mostrado ao modelo é ``mcp__<servidor>__<ferramenta>`` (dois sublinhados: a

@@ -1,7 +1,8 @@
 """Correio entre agentes: respostas, reações, imagens e transferência gerenciada de arquivos.
 
-Ideia vista no OpenBot (github.com/nightly-labs/openbot, PolyForm Noncommercial). **Nenhum código
-foi copiado**; esta é uma implementação própria da Sora — veja ``docs/referencias/openbot.md``.
+Ideia vista num projeto de referência (licença não comercial). **Nenhum código
+foi copiado**; esta é uma implementação própria da Sora — veja
+``docs/referencias/pecas-de-equipe.md``.
 
 - ``app/ferramentas/enviar_para_agente.py`` continua sendo a ferramenta de envio; agora aceita
   ``responde_a``, ``anexos`` e ``espera_resposta``;

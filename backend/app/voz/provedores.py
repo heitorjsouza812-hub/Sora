@@ -1,7 +1,8 @@
 """Provedores de voz com a chave do usuário: sintetizar (texto → MP3) e transcrever
 (áudio → texto).
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``openai-voice.ts``,
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``openai-voice.ts``,
 ``elevenlabs-voice.ts``, ``cartesia-voice.ts``, ``fish-audio-voice.ts`` e ``voice-http.ts``
 (prazo de 60 s, áudio limitado, erro sem a chave).
 """

@@ -1,7 +1,8 @@
 """Trabalho parado: lembra o usuário e depois cancela etapas que ficaram esperando demais, e
 recupera etapas cujo worker morreu.
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``core/src/stuck-work.ts``
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``core/src/stuck-work.ts``
 (``STUCK_WORK_NOTIFY_AFTER_MS``, ``STUCK_WORK_EXPIRE_AFTER_MS``, ``stuckWorkAction``) e
 ``adapters/src/stuck-work.ts`` (o reconciliador que roda junto com a fila).
 

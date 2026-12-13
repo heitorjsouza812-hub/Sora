@@ -1,7 +1,8 @@
 """Resposta silenciosa das rotinas: quando não há nada a relatar, a rotina termina sem
 mandar mensagem.
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``adapters/src/silent-reply.ts``
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``adapters/src/silent-reply.ts``
 (``NO_RESPONSE``, ``isExactNoResponse``, ``stripNoResponseReply``) e
 ``ROUTINE_SILENT_REPLY_GUIDANCE`` em ``executor.ts``.
 

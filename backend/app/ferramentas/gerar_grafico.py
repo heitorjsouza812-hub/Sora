@@ -1,8 +1,9 @@
 """Ferramenta ``gerar_grafico``: desenha um gráfico a partir de um JSON simples e devolve um
 PNG que vira anexo.
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``adapters/src/plot-tool.ts`` e
-``core/src/plot.ts`` (gráfico por especificação, com limites de séries e pontos). O Rakazo
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``adapters/src/plot-tool.ts`` e
+``core/src/plot.ts`` (gráfico por especificação, com limites de séries e pontos). O original
 desenha em outra biblioteca; aqui é o matplotlib (backend Agg, sem tela), numa thread para
 não travar o worker.
 """

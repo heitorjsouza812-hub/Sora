@@ -1,7 +1,7 @@
 # Sora para desktop (Tauri) + ilha mais bonita — especificação (2026-10-11)
 
 O Heitor autorizou ("faça o tauri") transformar o app em programa instalável para ver **como ficaria
-rodando no PC**. Referência: a versão Windows do Coucou (`scratchpad/coucou/windows/src-tauri`,
+rodando no PC**. Referência: a versão Windows da referência da ilha flutuante (`windows/src-tauri` no clone,
 principalmente `island.rs` — janela transparente no topo, click-through por retângulo com polling do cursor).
 
 Regras de sempre: PT-BR, não mudar a aparência do mascote nem as cores dos agentes, sem spinners, os
@@ -26,7 +26,7 @@ nada de servidor HTTP, nada de SDK de IA). O app web (`npm run dev`) tem que con
 - **Click-through**: thread que lê `app.cursor_position()` ~30×/s; comando `ilha_retangulo {x,y,w,h}`
   guarda o retângulo; fora dele (+ margem 8 px) `set_ignore_cursor_events(true)`. Emite `ilha-mouse
   {dentro,x,y}` (coordenadas lógicas relativas à janela) para a janela "ilha" quando muda.
-  Pausar quando a janela estiver escondida (0 % de CPU parada, como o Coucou).
+  Pausar quando a janela estiver escondida (0 % de CPU parada, como na referência).
 - **Bandeja** (tray): ícone da Sora; menu "Abrir a Sora", "Mostrar/ocultar a ilha", "Sair".
   Clique esquerdo → abre o app.
 - **Atalho global** `Ctrl+Shift+S` (`tauri-plugin-global-shortcut`) → evento `ilha-alternar` para a janela ilha.

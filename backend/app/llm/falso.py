@@ -498,7 +498,7 @@ _GATILHO_PECAS = re.compile(r"\[(memoria|pendencia|catalogo|historico)\]")
 
 
 def _gatilho_das_pecas(tarefa: str, feitas: set[str | None]) -> AIMessage | None:
-    """Gatilhos das peças do Rakazo (Âncora): o especialista usa memória, pendência, catálogo e
+    """Gatilhos das peças portadas (Âncora): o especialista usa memória, pendência, catálogo e
     histórico de verdade, uma ferramenta por vez, na ordem em que as tags aparecem."""
     etiquetas = list(dict.fromkeys(_GATILHO_PECAS.findall(tarefa)))
     roteiro = {

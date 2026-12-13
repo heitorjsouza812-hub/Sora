@@ -2,7 +2,7 @@
 
 Autora: Prisma-2 (design) · 2026-11-14 · ramo `etapa5-interface`, worktree `C:\dev\sora-e5`
 
-Meta do dono: a parte visual tem de ficar **igual ou melhor que o Grok Bot**. O Grok entra só como referência de experiência (limpo, compositor central no estado vazio, conversa arejada). Nenhum texto, ícone, logo ou marca da xAI entra no app.
+Meta do dono: a parte visual tem de ficar **igual ou melhor que a referência de mercado**. Ela entra só como referência de experiência (limpo, compositor central no estado vazio, conversa arejada). Nenhum texto, ícone, logo ou marca de terceiros entra no app.
 
 - Protótipo: [`prototipo-etapa6.html`](prototipo-etapa6.html) (um arquivo, sem rede; abra direto no navegador). Seis abas: Sora vazia, Conversa, Bot + Trabalho, Grupo, Precisa de você, Celular.
 - Fotos do app hoje: `app/qa/shots/design/antes-*.png` (71 fotos, 1440×900 e 390×844, tiradas em 2026-11-14 contra `localhost:5383` com o modelo falso).

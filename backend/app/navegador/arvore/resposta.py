@@ -5,7 +5,7 @@ Toda chamada devolve um envelope: ``ok`` e ``dados``, ou ``ok: false`` e ``erro`
 seguro, **como se recuperar** (``recuperacao``). O agente decide repetir pelo campo
 ``entrega.repetir``, nunca pelo texto da mensagem.
 
-Ideia do agent-desktop (github.com/vercel-labs/agent-desktop, Apache-2.0): envelope JSON com
+Ideia de um projeto de referência sob Apache-2.0: envelope JSON com
 códigos de erro e "delivery disposition". Os nomes, os códigos e as regras abaixo são da Sora.
 """
 

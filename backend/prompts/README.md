@@ -25,7 +25,7 @@ Mudou o prompt: crie a versão seguinte (`.v2.md`), troque em
 | `compactacao_historico.v1.md` | Resumo cumulativo da conversa | `app/memoria/compactacao.py` |
 | `navegador_arvore.v1.md` | Como usar o navegador por árvore (observar → agir → conferir, quando repetir) | agentes com as ferramentas `navegador_*` (`app/navegador/arvore`) |
 
-`juiz_rapido` e `compactacao_historico` vieram do Rakazo (`docs/referencias/rakazo.md`); `navegador_arvore` foi escrito pela Sora para o navegador adaptado do agent-desktop (`docs/referencias/agent-desktop.md`). Nenhum dos três está no `03-prompts.md` ainda.
+`juiz_rapido` e `compactacao_historico` vieram das peças portadas (`docs/referencias/pecas-portadas.md`); `navegador_arvore` foi escrito pela Sora para o navegador por árvore, adaptado de código de terceiros sob Apache-2.0 (avisos em `docs/referencias/AVISOS-DE-LICENCA.md`; mapa em `docs/referencias/navegador-por-arvore.md`). Nenhum dos três está no `03-prompts.md` ainda.
 
 Atenção: vários prompts têm JSON com `{ }` literais. O preenchimento troca só
 as chaves conhecidas (`{pedido}`, `{perfil_do_agente}`…), nunca `str.format`.

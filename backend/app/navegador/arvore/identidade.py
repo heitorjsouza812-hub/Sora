@@ -20,7 +20,7 @@ Cada camada só **localiza**; quem decide é a confirmação de identidade abaix
 Um único candidato confirmado resolve. Mais de um → ``ALVO_AMBIGUO``. Nenhum em todas as
 camadas → ``REF_VELHA``. Nunca se escolhe "o mais parecido".
 
-Ideia do agent-desktop (github.com/vercel-labs/agent-desktop, Apache-2.0): "strict ref
+Ideia de um projeto de referência sob Apache-2.0: "strict ref
 resolution" e "graded resolution".
 """
 

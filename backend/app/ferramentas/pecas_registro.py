@@ -1,4 +1,4 @@
-"""Liga no catálogo as ferramentas das peças do Rakazo (Âncora, etapa 4)."""
+"""Liga no catálogo as ferramentas das peças portadas (Âncora, etapa 4)."""
 
 from __future__ import annotations
 

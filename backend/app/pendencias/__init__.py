@@ -1,6 +1,7 @@
 """Pendências do agente (o "bloco de rascunho"): trabalho aberto que sobrevive ao turno.
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``scratchpad-tools.ts`` e
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``scratchpad-tools.ts`` e
 ``scratchpad-context.ts``. Tabela ``pendencias`` (migração 0004).
 
 Não é agenda nem lembrete: a lista não acorda o agente. As pendências abertas entram no

@@ -1,4 +1,4 @@
-"""Executores das ferramentas das peças do Rakazo (Âncora, etapa 4).
+"""Executores das ferramentas das peças portadas (Âncora, etapa 4).
 
 Os esquemas e as regras puras ficam nos módulos de cada peça (``app/memoria``,
 ``app/pendencias``, ``app/habilidades``, ``app/ferramentas/historico`` …); aqui cada ferramenta

@@ -4,7 +4,7 @@ _Se o trabalho parar (cota acabou), retome daqui. Especificação: `log/etapa2-a
 
 ## Estado em 2026-10-17 (início do loop)
 
-- `main` = GitHub (`b31420e`, merge etapa 1 + Rakazo). Etapa 2 inteira está **sem commit** na árvore de trabalho.
+- `main` = GitHub (`b31420e`, merge etapa 1 + peças portadas). Etapa 2 inteira está **sem commit** na árvore de trabalho.
 - Código escrito: cliente HTTP + sessão + Entrar/Onboarding/gate (Tecelã), Modelos de IA (Lastro), cofre Tauri + CLI de convite + README (Âncora), login nos scripts de QA (`qa/entrar.mjs`).
 - Verde agora: backend ruff + pytest 912 passed / 3 skipped; app tsc, 112 testes, build; oxlint com 1 aviso (`qa/lince-fluxo-real.mjs` import sem uso).
 - Falta: validação de ponta a ponta (fluxo real com backend local, QA e2e/ilha, Tauri com Credential Manager, nenhuma chave no navegador), corrigir achados, commit.

@@ -1,7 +1,8 @@
 """Agendamentos (lembretes e rotinas recorrentes) e as ferramentas ``agendar``,
 ``listar_agendamentos`` e ``cancelar_agendamento``.
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``schedule_create`` em
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``schedule_create`` em
 ``adapters/src/builtin-tools.ts`` (um único jeito de marcar o tempo por agendamento: cron,
 "a cada N unidades", data exata, ou atraso em minutos/segundos) e ``core/src/cron.ts``
 (próxima execução no fuso do usuário).

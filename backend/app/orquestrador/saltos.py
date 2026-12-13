@@ -1,6 +1,7 @@
 """Limite de saltos nas mensagens entre agentes.
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``core/src/bot-messages.ts``
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``core/src/bot-messages.ts``
 (``DEFAULT_BOT_MESSAGE_MAX_HOPS``, ``nextBotMessageHop``, ``botMessageHopExhausted``).
 
 Mensagem entre agentes é "dispara e esquece": nada impede dois agentes de responderem um

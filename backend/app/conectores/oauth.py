@@ -1,4 +1,5 @@
-"""Catálogo de apps com login (Onda 3, item 12; ideia vista no OpenBot, escrita do zero).
+"""Catálogo de apps com login (Onda 3, item 12; ideia vista num projeto de referência, escrita
+do zero).
 
 Cada app do catálogo é um servidor MCP **oficial** que aceita login OAuth 2.1 com cadastro
 automático do cliente (RFC 7591) e PKCE S256, conferidos nos metadados públicos de cada um em

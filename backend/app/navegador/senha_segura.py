@@ -1,4 +1,5 @@
-"""Senha segura no navegador do bot (Onda 2, 2026-11-20; ideia vista no OpenBot, escrita do zero).
+"""Senha segura no navegador do bot (Onda 2, 2026-11-20; ideia vista num projeto
+de referência, escrita do zero).
 
 O bot chama ``navegador_pedir_senha`` com a ref do campo de senha. Aparece um cartão em "Precisa
 de você"; o usuário digita a senha no app e ela segue este caminho:

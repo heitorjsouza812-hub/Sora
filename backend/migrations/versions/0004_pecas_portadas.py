@@ -1,4 +1,4 @@
-"""Peças adaptadas do Rakazo (docs/referencias/rakazo.md).
+"""Peças portadas (docs/referencias/pecas-portadas.md).
 
 - ``conversas.resumo_compactado`` e ``conversas.compactado_ate``: compactação do histórico;
 - ``mensagens.salto``: limite de saltos entre agentes;

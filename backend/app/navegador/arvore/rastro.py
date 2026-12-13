@@ -5,7 +5,7 @@ entrega e duração. O texto digitado num campo de senha nunca entra; o resto pa
 redação de segredos da Sora (``app/core/redacao.py``). O rastro só cresce (eventos novos no
 fim) e guarda os últimos ``MAX_EVENTOS``; ``jsonl()`` exporta uma linha por evento.
 
-Ideia do agent-desktop (github.com/vercel-labs/agent-desktop, Apache-2.0): "trace segments"
+Ideia de um projeto de referência sob Apache-2.0: "trace segments"
 JSONL com esquema que só ganha campos. Aqui fica em memória, por aba.
 """
 

@@ -594,7 +594,7 @@ class Relato(Base):
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-# ---------- 0004: peças adaptadas do Rakazo (docs/referencias/rakazo.md) ----------
+# ---------- 0004: peças portadas (docs/referencias/pecas-portadas.md) ----------
 
 
 class Rotina(Base):
@@ -725,8 +725,8 @@ class CanalVinculado(Base):
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-# ---------- 0005: peças inspiradas no OpenBot, escritas pela Sora ----------
-# (docs/referencias/openbot.md)
+# ---------- 0005: peças de equipe, escritas pela Sora ----------
+# (docs/referencias/pecas-de-equipe.md)
 
 
 class FilaMensagem(Base):

@@ -70,14 +70,14 @@ uv run pytest -q
 
 A API expõe `GET /health`.
 
-## Peças adaptadas do Rakazo
+## Peças portadas
 
-Em 2026-10-17 entraram no backend peças portadas do [Rakazo](https://github.com/elie222/rakazo)
-(Apache 2.0) para as fases 1, 2 e 3: limite de saltos entre agentes, catálogo preguiçoso de
+Em 2026-10-17 entraram no backend peças portadas de um
+projeto de código aberto (Apache 2.0) para as fases 1, 2 e 3: limite de saltos entre agentes, catálogo preguiçoso de
 ferramentas, política de aprovação, compactação e busca no histórico, memória, agenda,
 pendências, habilidades, conectores MCP, Telegram, voz, navegador por texto,
 `executar_comando`, gráficos e busca DuckDuckGo (só dev). Mapa, licença e pendências:
-[`docs/referencias/rakazo.md`](../docs/referencias/rakazo.md).
+[`docs/referencias/pecas-portadas.md`](../docs/referencias/pecas-portadas.md).
 
 O navegador por texto usa o Playwright, que é opcional:
 

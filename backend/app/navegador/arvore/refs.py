@@ -10,7 +10,7 @@
   da mesma leitura; as outras regiões continuam valendo.
 - Cada aba guarda as últimas ``MAX_LEITURAS_POR_ABA`` leituras; as mais velhas expiram.
 
-Ideia do agent-desktop (github.com/vercel-labs/agent-desktop, Apache-2.0): refs qualificadas
+Ideia de um projeto de referência sob Apache-2.0: refs qualificadas
 pelo snapshot, RefMap com evidência de identidade e "drill-down" que substitui só a região.
 """
 

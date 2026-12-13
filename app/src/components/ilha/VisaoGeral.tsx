@@ -36,7 +36,7 @@ export interface VisaoGeralProps {
 }
 
 export function VisaoGeral({ v, onAgente }: VisaoGeralProps) {
-  // easter egg (o "dizzy" do Coucou): 5 cliques rápidos na Sora
+  // easter egg (o "dizzy" da referência): 5 cliques rápidos na Sora
   const cliques = useRef<number[]>([]);
   const [tonta, setTonta] = useState(0);
   const [tontaAte, setTontaAte] = useState(0);

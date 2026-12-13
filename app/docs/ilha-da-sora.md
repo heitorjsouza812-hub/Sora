@@ -1,10 +1,9 @@
 # Ilha da Sora — especificação (2026-10-11)
 
-Adaptação do **Coucou** (https://github.com/Louis-CFM/coucou; clone de referência em
-`C:\Users\heito\AppData\Local\Temp\claude\C--Users-heito\288ef481-f464-4ccc-abab-b7d76bd383bf\scratchpad\coucou`,
-veja `design/captures/*.png`, `windows/src/island/` e `windows/src/style.css`).
+Adaptação da referência da ilha flutuante (um app de código aberto; veja no clone de referência
+`design/captures/*.png`, `windows/src/island/` e `windows/src/style.css`).
 
-No Coucou, o mascote Mochi vive no "notch" e mostra as sessões de agentes de IA que estão rodando.
+Na referência, o mascote vive no "notch" e mostra as sessões de agentes de IA que estão rodando.
 **Na Sora:** uma *ilha* fixa no topo do app. A **Sora branca** (`#E2ECFF`, o `<SoraOrb>` de sempre) é a
 personagem principal; os **"bonecos" são os agentes que estão rodando** (mesmo corpo de pontos, menor e na
 cor de cada agente). Uma **aba de projetos** escolhe qual projeto está sendo mostrado.
@@ -24,7 +23,7 @@ nada de spinners (o movimento do orb é o carregamento), front-end apenas (sem s
 
 Pode acrescentar exports novos; não quebre os existentes.
 
-## Estados da ilha (como o FSM do Coucou)
+## Estados da ilha (como o FSM da referência)
 
 | Estado | Quando | Aparência |
 |---|---|---|
@@ -36,7 +35,7 @@ Pode acrescentar exports novos; não quebre os existentes.
 
 ## Vistas da ilha expandida
 
-Cabeçalho (como o Coucou: ícones à esquerda, status à direita):
+Cabeçalho (como na referência: ícones à esquerda, status à direita):
 `[Início] [Projeto ▾ <título>] [Abrir chat]  ····  "N trabalhando"  [🔊 som]  [⧉ destacar]  [✕]`
 
 1. **Início (Visão geral)** — card esquerdo: Sora branca grande (≈96 px, `state=sora.orb`,
@@ -49,21 +48,21 @@ Cabeçalho (como o Coucou: ícones à esquerda, status à direita):
    mini-bolinhas nas `cores`, "N trabalhando", progresso; primeiro item "Automático — projeto aberto".
    Busca quando houver > 6. Escolher chama `definirIlhaPrefs({ projetoId })` e volta ao Início.
    Navegável por setas (listbox acessível).
-3. **Agente (detalhe)** — como a captura `docs/media/claude-code.png` do Coucou: coluna esquerda com orb
+3. **Agente (detalhe)** — como a captura `docs/media/claude-code.png` da referência: coluna esquerda com orb
    grande na cor do agente, nome, função, status e a **lista de passos** (✓ concluído / orb mini girando
    executando); à direita o **passo atual** (ferramenta `acao`, parâmetros em JSON legível, resultado
    resumo/links/itens) ou o último concluído; barra de progresso; botões **Abrir chat do agente**
    (`/chat/:id`) e um campo **"Mensagem para <nome>…"** que chama `enviarParaAgente`. Botão Voltar.
-4. **Aprovação** (o "Allow/Deny" do Coucou adaptado à regra "nada é publicado sem a sua aprovação"):
+4. **Aprovação** (o "Allow/Deny" da referência adaptado à regra "nada é publicado sem a sua aprovação"):
    Sora com pulso, "A equipe terminou **<título>**", lista de `alerta.entregas`, botões
    **Pedir ajuste (N)** → `/revisao/:id`, **Revisar (R)** → `/revisao/:id`, **Aprovar e publicar (Y)**
    → `aprovarProjeto(id)` + toast. Atalhos só valem com a ilha aberta e foco fora de campos de texto.
 
-## Extras do Coucou adaptados
+## Extras da referência adaptados
 
 - **Sons** (`som.ts`): WebAudio, sem arquivos — `tocar('abrir'|'concluiu'|'pronto'|'aprovado')`,
   volume baixo, respeita `prefs.som`. Disparos: agente concluiu, equipe pronta, aprovado.
-- **Destacar** (`useJanelaDestacada.ts`): "Mochi no desktop" → Document Picture-in-Picture
+- **Destacar** (`useJanelaDestacada.ts`): "mascote no desktop" → Document Picture-in-Picture
   (`window.documentPictureInPicture.requestWindow({ width: 420, height: 320 })`, copiar as folhas de
   estilo para a janela) e renderizar a ilha expandida nela via `createPortal`. Sem suporte → botão escondido.
   Fechar a janela volta a ilha para o app.

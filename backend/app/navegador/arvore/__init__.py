@@ -17,10 +17,10 @@ Peças:
 - ``pagina.js`` — o que roda dentro da página;
 - ``ferramentas.py`` — ferramentas ``navegador_*`` dos agentes e o texto para o modelo.
 
-Adaptação do agent-desktop (github.com/vercel-labs/agent-desktop, Apache-2.0), que faz isso
-para apps de desktop pela árvore de acessibilidade do sistema. Aqui o alvo é a página do
-Chromium da Sora; o código foi escrito para a Sora, em Python e JavaScript. Veja
-``docs/referencias/agent-desktop.md``.
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md), que faz isso para apps de desktop pela árvore de
+acessibilidade do sistema. Aqui o alvo é a página do Chromium da Sora; o código foi escrito para
+a Sora, em Python e JavaScript. Veja ``docs/referencias/navegador-por-arvore.md``.
 """
 
 from app.navegador.arvore.acionabilidade import Politica

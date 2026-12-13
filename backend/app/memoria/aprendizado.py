@@ -1,4 +1,4 @@
-"""Aprender com correções (Onda 3, item 15; ideia vista no OpenBot, escrita do zero).
+"""Aprender com correções (Onda 3, item 15; ideia vista num projeto de referência, escrita do zero).
 
 A cada ``usuarios.aprender_a_cada`` mensagens do usuário numa conversa (10, 20 ou 40; 0 =
 desligado), o worker relê o trecho novo com o modelo barato do usuário (papel

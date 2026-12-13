@@ -1,7 +1,8 @@
 """Cláusulas de uso das ferramentas que entram no prompt de sistema, só para as ferramentas
 que o agente realmente recebeu.
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``userTurnInstructions``,
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``userTurnInstructions``,
 ``offeredBuiltinClause``, ``longWorkProgressGuidance`` e ``ROUTINE_SILENT_REPLY_GUIDANCE`` em
 ``adapters/src/executor.ts``.
 

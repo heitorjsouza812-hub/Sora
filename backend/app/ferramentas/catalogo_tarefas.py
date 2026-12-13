@@ -1,7 +1,8 @@
 """Ferramenta ``catalogo_tarefas``: o inventário real do agente (ferramentas, habilidades,
 agendamentos e pendências abertas).
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``task_catalog`` em
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``task_catalog`` em
 ``adapters/src/builtin-tools.ts`` e ``task-catalog.ts``.
 
 Serve para cortar alucinação de capacidade: o prompt manda chamar esta ferramenta antes de

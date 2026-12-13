@@ -1,4 +1,4 @@
-"""Webhook das rotinas (Onda 2, 2026-11-20; ideia vista no OpenBot, escrita do zero).
+"""Webhook das rotinas (Onda 2, 2026-11-20; ideia vista num projeto de referência, escrita do zero).
 
 Outro serviço (loja, formulário, pagamento) chama ``POST /v1/ganchos/{rota}`` e a rotina roda com
 os dados recebidos. Segue o padrão **Standard Webhooks** (standardwebhooks.com), que muitos

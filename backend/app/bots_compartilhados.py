@@ -1,4 +1,5 @@
-"""Compartilhar, exportar e importar bot (Onda 3, item 16; ideia vista no OpenBot, escrita do zero).
+"""Compartilhar, exportar e importar bot (Onda 3, item 16; ideia vista num projeto de
+referência, escrita do zero).
 
 O que sai de um bot é o **retrato**: nome, função, cor, movimento, instruções, ferramentas e, se o
 dono escolher, as rotinas dele e algumas habilidades. Nunca saem arquivos, memória, conversas,

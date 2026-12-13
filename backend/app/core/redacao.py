@@ -1,8 +1,9 @@
 """Redação de segredos em textos, erros e payloads de ferramentas.
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``connector-safety.ts``,
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``connector-safety.ts``,
 ``core/events.ts`` (``redactSecrets``) e ``pi-runtime.ts`` (``sanitizeSensitiveText`` e
-``redactActivityUrl``). Veja ``docs/referencias/rakazo.md``.
+``redactActivityUrl``). Veja ``docs/referencias/pecas-portadas.md``.
 
 Duas camadas:
 

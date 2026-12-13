@@ -1,4 +1,4 @@
-"""Peças inspiradas no OpenBot e escritas pela Sora (docs/referencias/openbot.md):
+"""Peças de equipe escritas pela Sora (docs/referencias/pecas-de-equipe.md):
 monitor de contexto, fila FIFO, correio entre agentes, canais de equipe e navegador persistente.
 """
 
