@@ -4,7 +4,7 @@ O projeto de referência destas peças é um app de desktop (Electron + SolidJS,
 
 ## Licença: por que nada foi copiado
 
-O projeto de referência usa uma **licença não comercial**. Ela só permite uso **sem fins comerciais**; uso comercial exige comprar uma licença. A Sora quer ser produto comercial, então:
+O projeto de referência usa a **PolyForm Noncommercial 1.0.0** (licença não comercial). Ela só permite uso **sem fins comerciais**; uso comercial exige comprar uma licença. A Sora quer ser produto comercial, então:
 
 - **nenhuma linha de código, texto de prompt ou arquivo do projeto de referência entrou no repositório**;
 - olhamos só a documentação de arquitetura deles (`docs/architecture/*.md`, `README.md`) para entender **o que** cada recurso faz. Ideias, conceitos e comportamentos não são protegidos por direito autoral; o texto e o código, sim;

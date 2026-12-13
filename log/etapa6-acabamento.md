@@ -2,7 +2,7 @@
 
 Pedido do Heitor em 2026-11-14: terminar a Sora com todas as funcionalidades, "igual ou melhor que a referência de mercado", usando quantos agentes forem necessários. Continua no ramo `etapa5-interface`, worktree `C:\dev\sora-e5` (base `cad9457`). Referência de experiência só: nada de texto, código, ícone ou marca de terceiros.
 
-Análise completa da Lupa (Claude Fable): `.maestri/relatorios/lupa-grok.md` (pasta ignorada pelo git). A lista abaixo é a cópia de trabalho.
+Análise completa da Lupa (Claude Fable): o relatório de comparação visual na pasta `.maestri/relatorios/` (ignorada pelo git). A lista abaixo é a cópia de trabalho.
 
 ## Lista (Lupa, 2026-11-14)
 

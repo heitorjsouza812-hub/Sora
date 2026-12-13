@@ -1,4 +1,5 @@
-"""Peças portadas (docs/referencias/pecas-portadas.md).
+"""Peças portadas, adaptadas de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md; mapa em docs/referencias/pecas-portadas.md).
 
 - ``conversas.resumo_compactado`` e ``conversas.compactado_ate``: compactação do histórico;
 - ``mensagens.salto``: limite de saltos entre agentes;
