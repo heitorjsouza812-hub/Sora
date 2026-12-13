@@ -162,7 +162,8 @@ async def test_imagem_sem_visao_avisa_o_usuario_e_o_bot_recebe_nota() -> None:
     assert lidos == []  # sem visão a imagem nem é lida do disco
     assert isinstance(entrada.conteudo, str) and "NÃO consegue ver" in entrada.conteudo
     assert "já foi avisado disso" in entrada.conteudo
-    assert entrada.avisos == [AVISO_SEM_VISAO.format(quais="a imagem foto.png")]
+    # Sem o nome do arquivo: o aviso vira fala do bot e volta ao modelo fora da cerca (#22).
+    assert entrada.avisos == [AVISO_SEM_VISAO.format(quais="a imagem que você anexou")]
     assert "Configurações → Modelos de IA" in entrada.avisos[0]
 
 
@@ -179,13 +180,15 @@ async def test_imagens_demais_ou_grandes_demais_ficam_de_fora_com_aviso() -> Non
     boas = [_anexo(f"f{i}.png", "image/png") for i in range(MAX_IMAGENS + 1)]
     entrada = await montar_entrada("veja", boas, tem_visao=True, ler=_ler_png)
     assert entrada.imagens_enviadas == MAX_IMAGENS
-    assert entrada.avisos and f"f{MAX_IMAGENS}.png" in entrada.avisos[0]
+    assert entrada.avisos and f"a {MAX_IMAGENS + 1}ª imagem (passa de" in entrada.avisos[0]
+    assert f"f{MAX_IMAGENS}.png" not in entrada.avisos[0]
 
     gigante = _anexo("gigante.png", "image/png", tamanho=MAX_BYTES_IMAGEM + 1)
     so_ela = await montar_entrada("veja", [gigante], tem_visao=True, ler=_ler_png)
     assert isinstance(so_ela.conteudo, str)  # nenhuma imagem seguiu
     assert so_ela.imagens_enviadas == 0
-    assert "gigante.png" in so_ela.avisos[0] and "5 MB" in so_ela.avisos[0]
+    assert "a imagem (passa de 5 MB)" in so_ela.avisos[0]
+    assert "gigante.png" not in so_ela.avisos[0]
 
 
 async def test_falha_ao_ler_o_arquivo_nao_derruba_o_turno() -> None:
@@ -199,7 +202,8 @@ async def test_falha_ao_ler_o_arquivo_nao_derruba_o_turno() -> None:
 
     entrada = await montar_entrada("veja", [foto, boa], tem_visao=True, ler=ler)
     assert entrada.imagens_enviadas == 1
-    assert "foto.png" in entrada.avisos[0]
+    assert "a 1ª imagem (não consegui abrir o arquivo)" in entrada.avisos[0]
+    assert "foto.png" not in entrada.avisos[0]
 
 
 async def test_com_texto_troca_so_o_pedido_e_preserva_as_imagens() -> None:

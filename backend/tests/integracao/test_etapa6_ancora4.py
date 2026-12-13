@@ -781,7 +781,11 @@ async def test_modelo_sem_visao_gera_aviso_no_chat_e_nota_para_o_bot(
     assert isinstance(atual.content, str) and "NÃO consegue ver" in atual.content
     avisos = [m for m in mensagens if m["autor"] == "agente"]
     assert len(avisos) == 1 and avisos[0]["agente_id"] == str(bot_id)
-    assert "não enxerga imagens" in avisos[0]["conteudo"] and "foto.png" in avisos[0]["conteudo"]
+    assert "não enxerga imagens" in avisos[0]["conteudo"]
+    assert "a imagem que você anexou" in avisos[0]["conteudo"]
+    # O aviso fica gravado como fala do bot e volta ao modelo no próximo turno, fora da cerca
+    # de dado externo: por isso não leva o nome do arquivo (re-revisão do #22).
+    assert "foto.png" not in avisos[0]["conteudo"]
     # O aviso entra na contagem inicial de falas do bot. O pedido do usuário fica fora dela.
     assert capturado["antes"] == len(avisos)
 
