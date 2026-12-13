@@ -253,7 +253,12 @@ _SUFIXOS_DE_SUBSTANTIVO = frozenset(
 )  # fmt: skip
 """Palavra ambígua seguida de um destes é substantivo: ``email_finder``, ``order_lookup``,
 ``address_book_list``, ``text_to_speech``, ``acquire_lock``."""
-_DESTINOS_DE_ENVIO = frozenset({"email", "mail", "sms", "phone", "fax", "chat", "inbox", "whats"})
+_DESTINOS_DE_ENVIO = frozenset(
+    {
+        "email", "mail", "sms", "phone", "fax", "chat", "inbox", "slack", "whatsapp", "telegram",
+        "twitter", "discord", "teams",
+    }
+)  # fmt: skip
 """``export_report_to_email``: "to"/"para"/"via" + um destes é envio."""
 _PREPOSICOES = frozenset({"to", "para", "via"})
 
@@ -309,8 +314,9 @@ _VERBOS = _VERBOS_DE_LEITURA | _VERBOS_DE_CONSEQUENCIA | _VERBOS_DE_ESCRITA
 # executores genéricos: o que fazem está nos argumentos (SQL, consulta, HTTP, comando)
 _PALAVRAS_DE_CONSULTA = frozenset(
     {
-        "sql", "query", "queries", "statement", "db", "database", "graphql", "gql",
-        "cypher", "aggregate", "warehouse",
+        "sql", "query", "queries", "statement", "mysql", "postgres", "postgresql", "sqlite",
+        "db", "database", "graphql", "gql", "mongo", "mongodb", "cypher", "neo4j", "redis",
+        "aggregate", "bigquery", "snowflake", "warehouse",
     }
 )  # fmt: skip
 _PALAVRAS_DE_HTTP = frozenset({"http", "https", "request", "requests", "fetch", "curl", "webhook"})
@@ -341,18 +347,38 @@ _CONSULTA_ESCRITA = re.compile(
     re.I,
 )
 _CHAVES_DE_FILTRO = ("filter", "where", "query", "selector", "match")
-_CAMINHOS_DE_ENVIO = re.compile(
-    r"(mail|smtp|sms|message|notify|notification|webhook|hooks\.|/send|sendmessage|/chat|"
-    r"/invit|/share|/permissions|/broadcast|/publish|/post\b)",
+_ENVIO_EM_QUALQUER_METODO = re.compile(
+    r"(/send\b|/send[_-]|sendmessage|sendphoto|senddocument|sendmail|/mail/send|"
+    r"/transmissions\b|hooks\.slack\.com|slack\.com/api/chat\.post|"
+    r"discord(app)?\.com/api/webhooks)",
     re.I,
 )
-"""Endereço (domínio ou caminho) que manda algo a alguém: serviço de e-mail, SMS, mensagem,
-gancho de outro sistema, convite, compartilhamento."""
+"""Envio mesmo em GET: método de envio no próprio endereço (``/sendMessage?text=…``)."""
+_SERVICOS_DE_ENVIO = re.compile(
+    r"(sendgrid|mailgun|mailchimp|mandrill|postmark|sparkpost|resend\.com|brevo|sendinblue|"
+    r"twilio|vonage|nexmo|plivo|messagebird|slack\.com|api\.telegram|discord(app)?\.com|"
+    r"graph\.facebook\.com|whatsapp|amazonaws\.com/.*ses|ses\.[a-z0-9-]+\.amazonaws)",
+    re.I,
+)
+"""Serviço real de e-mail, SMS, voz, chat ou rede social: escrita nele manda algo a alguém."""
+_CAMINHOS_DE_ENVIO = re.compile(
+    r"(mail|smtp|sms|message|notify|notification|webhook|hooks\.|/send|/chat|/invit|/share|"
+    r"/permissions|/broadcast|/publish|/post\b|/feed\b|/comments?\b|/photos\b|/videos\b|"
+    r"/calls?(\.json)?\b|/participants(\.json)?\b|/tweets?\b|/statuses)",
+    re.I,
+)
+"""Complemento genérico: caminho de envio em qualquer serviço (só para escrita, não para GET)."""
+_SERVICOS_DE_PAGAMENTO = re.compile(
+    r"(stripe\.com|paypal|pagseguro|mercadopago|adyen|braintree|checkout\.com|square(up)?\.com|"
+    r"pagar\.me|iugu|asaas)",
+    re.I,
+)
 _CAMINHOS_DE_PAGAMENTO = re.compile(
     r"(pay|/checkout|/charges?\b|/refunds?\b|/payouts?\b|/transfers?\b|/orders?\b|"
-    r"/subscriptions?\b|/invoices?\b|/billing|/purchase)",
+    r"/subscriptions?\b|/invoices?\b|/billing|/purchase|/transactions?\b)",
     re.I,
 )
+_TELEGRAM_METODO = re.compile(r"api\.telegram\.org/bot[^/]+/([a-z]+)", re.I)
 _METODOS_DE_LEITURA = frozenset({"get", "head", "options"})
 
 _PREFIXOS_INTERNOS = ("navegador_", "computador_", "canal_", "canais_empresa", "conectores_")
@@ -440,10 +466,41 @@ def _normal(chave: Any) -> str:
     return re.sub(r"[^a-z]", "", str(chave).lower())
 
 
+PROFUNDIDADE_MAXIMA = 64
+"""Até onde os argumentos são varridos. Mais fundo que isso não vira escrita comum: vira
+``incerto`` (o juiz decide)."""
+_FUNDO_DEMAIS = "fundo_demais"
+_CHAVES_DE_ENVIO_PROGRAMADO = frozenset(
+    {
+        "send", "sendnow", "sendimmediately", "schedulesend", "scheduledat", "scheduledtime",
+        "sendat", "sendtime", "deliverat", "deliverytime", "autosend", "enviar", "enviaragora",
+        "agendarenvio", "enviarem",
+    }
+)  # fmt: skip
+"""Campo que manda (ou agenda) o envio: com valor, o "rascunho" sai."""
+_VALORES_FALSOS = frozenset({"", "false", "none", "null", "0", "no", "nao", "não"})
+
+
+def _manda_agora_ou_agendado(valor: Any, profundidade: int = 0) -> bool:
+    """Algum campo de envio ou agendamento verdadeiro ou preenchido, em qualquer nível."""
+    if profundidade > PROFUNDIDADE_MAXIMA:
+        return True  # fundo demais: na dúvida, sai
+    if isinstance(valor, dict):
+        for chave, item in valor.items():
+            if _normal(chave) in _CHAVES_DE_ENVIO_PROGRAMADO and item not in (None, False, 0):
+                if str(item).strip().lower() not in _VALORES_FALSOS:
+                    return True
+            if _manda_agora_ou_agendado(item, profundidade + 1):
+                return True
+    if isinstance(valor, list | tuple):
+        return any(_manda_agora_ou_agendado(i, profundidade + 1) for i in valor)
+    return False
+
+
 def _manda_a_alguem(valor: Any, profundidade: int = 0) -> bool:
     """Argumento que manda algo a alguém: convidados, destinatário, canal, telefone, encaminhar,
-    ``sendUpdates`` diferente de ``none``, resposta automática ligada (até 4 níveis)."""
-    if profundidade > 4:
+    ``sendUpdates`` diferente de ``none``, resposta automática ligada (até 64 níveis)."""
+    if profundidade > PROFUNDIDADE_MAXIMA:
         return False
     if isinstance(valor, dict):
         for chave, item in valor.items():
@@ -494,7 +551,7 @@ def executor_generico(nome: str) -> bool:
 
 
 def _textos_dos_argumentos(valor: Any, profundidade: int = 0) -> list[str]:
-    if profundidade > 4:
+    if profundidade > PROFUNDIDADE_MAXIMA:
         return []
     if isinstance(valor, str):
         return [valor]
@@ -538,13 +595,17 @@ _SQL_COM_EFEITO = re.compile(
     re.I,
 )
 _COMANDO_DESTRUTIVO = re.compile(
-    r"(\brm\b|\brmdir\b|\bdel\b|\berase\b|\brd\b|\bremove\b|rmtree|\.remove\(|"
-    r"os\.unlink|\bunlink\b|\bshred\b|\bmkfs|\bformat\s+[a-z]:|\bdd\s+if=|\btruncate\b|"
-    r"\bdrop\s+(table|database|schema)\b|\bdelete\s+from\b|\b(reset\s+--hard|clean\s+-[a-z]*f|push\s+(-f|--force)))",
+    r"(\brm\b|\brmdir\b|\bdel\b|\berase\b|\brd\b|\bremove\b|remove-item|shutil\.rmtree|rmtree|"
+    r"os\.remove|\.remove\(|os\.unlink|\bunlink\b|\bshred\b|\bmkfs|\bformat\s+[a-z]:|\bdd\s+if=|"
+    r"\btruncate\b|\bdrop\s+(table|database|schema)\b|\bdelete\s+from\b|"
+    r"git\s+(reset\s+--hard|clean\b|push\s+(-f|--force))|"
+    r"\b(reset\s+--hard|clean\s+-[a-z]*f|push\s+(-f|--force)))",
     re.I,
 )
 _COMANDO_DE_ENVIO = re.compile(
-    r"(\bmail\s+-s\b|\bsmtp|curl\b.*(-X\s*POST|--data|-d\s)|\.post\(|-method\s+post)",
+    r"(\bsendmail\b|\bmail\s+-s\b|\bmutt\b|\bswaks\b|\bmailx\b|\bmsmtp\b|\bsmtp|"
+    r"curl\b.*(-X\s*POST|--data|-d\s)|requests\.post|\.post\(|send-mailmessage|"
+    r"invoke-restmethod\b.*-method\s+post|-method\s+post)",
     re.I,
 )
 _CONSULTA_SO_LEITURA = re.compile(
@@ -552,15 +613,91 @@ _CONSULTA_SO_LEITURA = re.compile(
 )
 
 
+_SQL_CHAMADA = re.compile(r"([a-z_][a-z0-9_.]*)\s*\(", re.I)
+_SQL_FUNCOES_PURAS = frozenset(
+    {
+        # agregação e janela
+        "count", "sum", "avg", "min", "max", "array_agg", "string_agg", "json_agg", "jsonb_agg",
+        "group_concat", "row_number", "rank", "dense_rank", "lag", "lead", "first_value",
+        "last_value", "ntile", "percentile_cont", "percentile_disc", "stddev", "variance",
+        # texto, número, data e conversão
+        "lower", "upper", "length", "char_length", "substring", "substr", "trim", "ltrim",
+        "rtrim", "replace", "concat", "concat_ws", "left", "right", "position", "strpos",
+        "split_part", "regexp_replace", "regexp_matches", "initcap", "md5", "round", "abs",
+        "ceil", "ceiling", "floor", "mod", "power", "sqrt", "coalesce", "nullif", "greatest",
+        "least", "cast", "convert", "now", "current_date", "current_timestamp", "date_trunc",
+        "date_part", "extract", "age", "to_char", "to_date", "to_timestamp", "to_number",
+        "date", "datetime", "strftime", "julianday", "ifnull", "iif", "json_extract",
+        "jsonb_extract_path", "json_build_object", "jsonb_build_object", "unnest",
+        "generate_series",
+        # palavras da linguagem seguidas de parêntese
+        "in", "exists", "over", "filter", "any", "all", "values", "as", "on", "using", "not",
+        "and", "or", "from", "join", "where", "select", "with", "when", "then", "else", "case",
+        "having", "by", "union", "intersect", "except", "lateral", "partition", "within",
+        "group", "order", "is", "between", "like", "ilike", "distinct", "tuple", "array", "row",
+        "match", "return", "optional", "unwind", "limit", "offset",
+    }
+)  # fmt: skip
+"""Funções que só leem. ``SELECT`` com qualquer outra (``lo_unlink``, ``set_config``,
+``nextval``, ``dblink``…) não é leitura: o juiz decide."""
+
+
 def _sql_so_de_leitura(sql: str) -> bool:
     """Prova forte de leitura: UMA instrução ``SELECT``/``WITH … SELECT``, sem ``INTO`` nem nada
-    com efeito (``PRAGMA``, ``ATTACH``, ``COPY``, ``CALL``, ``EXEC``, função que mexe)."""
+    com efeito (``PRAGMA``, ``ATTACH``, ``COPY``, ``CALL``, ``EXEC``), e que só chama funções da
+    lista de puras (``_SQL_FUNCOES_PURAS``)."""
     instrucoes = [i for i in _COMENTARIO_SQL.sub(" ", sql).split(";") if i.strip()]
-    return (
-        len(instrucoes) == 1
-        and bool(_SQL_SO_LEITURA.match(instrucoes[0]))
-        and not _SQL_COM_EFEITO.search(instrucoes[0])
+    if len(instrucoes) != 1:
+        return False
+    instrucao = re.sub(r"'(?:[^']|'')*'", "''", instrucoes[0])  # texto entre aspas não conta
+    if not _SQL_SO_LEITURA.match(instrucao) or _SQL_COM_EFEITO.search(instrucao):
+        return False
+    return all(
+        f.lower().split(".")[-1] in _SQL_FUNCOES_PURAS for f in _SQL_CHAMADA.findall(instrucao)
     )
+
+
+_CHAVES_DE_CORPO = ("body", "json", "data", "payload", "form", "params_body", "corpo")
+
+
+def _classe_do_http(palavras: list[str], argumentos: dict[str, Any]) -> str:
+    """HTTP genérico. Método: o do argumento; senão o do nome (``http_post``, ``http_delete``);
+    senão POST com corpo e GET sem. Envio pelo endereço vale mesmo em GET quando o próprio
+    endereço é de envio (``/sendMessage``); serviços reais e caminhos de envio ou pagamento
+    contam em escrita; o corpo também decide (destinatário, lixeira, valor com moeda)."""
+    metodo = ""
+    for chave in ("method", "metodo", "http_method", "verb"):
+        if isinstance(argumentos.get(chave), str):
+            metodo = argumentos[chave].strip().lower()
+    corpo = {c: argumentos[c] for c in _CHAVES_DE_CORPO if argumentos.get(c)}
+    destino = " ".join(
+        str(argumentos.get(c) or "") for c in ("url", "uri", "endpoint", "host", "path")
+    ).strip()
+    if not metodo:
+        pelo_nome = [p for p in palavras if p in {"post", "put", "patch", "delete", "send"}]
+        metodo = pelo_nome[0] if pelo_nome else ("post" if corpo else "get")
+        metodo = "post" if metodo == "send" else metodo
+    telegram = _TELEGRAM_METODO.search(destino)
+    if telegram:
+        acao = telegram.group(1).lower()
+        if acao.startswith("get"):
+            return "leitura"
+        return "destrutivo" if acao.startswith("delete") else "envio"
+    if _ENVIO_EM_QUALQUER_METODO.search(destino):
+        return "envio"  # inclusive por GET (``/sendMessage?text=…``)
+    if metodo == "delete":
+        return "destrutivo"
+    leitura = metodo in _METODOS_DE_LEITURA
+    if not leitura or corpo:
+        if _SERVICOS_DE_PAGAMENTO.search(destino) or _CAMINHOS_DE_PAGAMENTO.search(destino):
+            return "pagamento"
+        if _SERVICOS_DE_ENVIO.search(destino) or _CAMINHOS_DE_ENVIO.search(destino):
+            return "envio"
+        no_corpo = _consequencia_nos_argumentos(corpo)
+        if no_corpo is not None:
+            return "incerto" if no_corpo == _FUNDO_DEMAIS else no_corpo
+        return "incerto"  # POST/PUT/PATCH, ou GET com corpo: o juiz decide
+    return "leitura" if destino else "incerto"
 
 
 def _classe_do_executor(palavras: list[str], argumentos: dict[str, Any]) -> str:
@@ -584,25 +721,10 @@ def _classe_do_executor(palavras: list[str], argumentos: dict[str, Any]) -> str:
     textos = _textos_dos_argumentos(argumentos)
     juntos = " ".join(textos)
     if set(palavras) & _PALAVRAS_DE_HTTP:
-        metodo = ""
-        for chave in ("method", "metodo", "http_method", "verb"):
-            if isinstance(argumentos.get(chave), str):
-                metodo = argumentos[chave].strip().lower()
-        corpo = any(argumentos.get(c) for c in ("body", "json", "data", "payload", "form"))
-        destino = " ".join(
-            str(argumentos.get(c) or "") for c in ("url", "uri", "endpoint", "host", "path")
-        ).strip()
-        if not metodo:
-            metodo = "post" if corpo else "get"
-        if _CAMINHOS_DE_ENVIO.search(destino):
-            return "envio"  # inclusive por GET (``/sendMessage?text=…``)
-        if _CAMINHOS_DE_PAGAMENTO.search(destino) and metodo not in _METODOS_DE_LEITURA:
-            return "pagamento"
-        if metodo == "delete":
-            return "destrutivo"
-        if metodo in _METODOS_DE_LEITURA and destino and not corpo:
-            return "leitura"
-        return "incerto"  # POST/PUT/PATCH, ou GET com corpo: o juiz decide
+        return _classe_do_http(palavras, argumentos)
+    pelos_argumentos = _consequencia_nos_argumentos(argumentos)
+    if pelos_argumentos is not None:
+        return "incerto" if pelos_argumentos == _FUNDO_DEMAIS else pelos_argumentos
     if set(palavras) & _VERBOS_DE_EXECUTOR or {"script", "command", "shell", "bash"} & set(
         palavras
     ):
@@ -643,20 +765,28 @@ def _classe_do_executor(palavras: list[str], argumentos: dict[str, Any]) -> str:
     return "incerto"
 
 
+def _juntar_classes(classes: list[str | None]) -> str | None:
+    consequencia = _primeira_consequencia([c for c in classes if c])
+    if consequencia is not None:
+        return consequencia
+    return _FUNDO_DEMAIS if _FUNDO_DEMAIS in classes else None
+
+
 def _consequencia_nos_argumentos(valor: Any, profundidade: int = 0) -> str | None:
-    """Os argumentos decidem, em qualquer nível (até 6) e para qualquer ferramenta:
+    """Os argumentos decidem, em qualquer nível (até ``PROFUNDIDADE_MAXIMA``) e para qualquer
+    ferramenta:
 
     - flag de lixeira ou exclusão (``trashed``, ``deleted``, ``purge``, ``permanent``): apagar;
     - valor com moeda, cartão ou meio de pagamento no mesmo objeto: pagamento;
     - chave de destinatário com valor (``to``, ``cc``, ``bcc``, ``recipients``, ``emails``,
       ``phone``, ``channel``, ``chat_id``, ``attendees``, ``share_with``…): envio.
+
+    Mais fundo que o limite devolve ``_FUNDO_DEMAIS`` (vira ``incerto``, nunca escrita comum).
     """
-    if profundidade > 6:
-        return None
+    if profundidade > PROFUNDIDADE_MAXIMA:
+        return _FUNDO_DEMAIS
     if isinstance(valor, list | tuple):
-        return _primeira_consequencia(
-            [c for i in valor if (c := _consequencia_nos_argumentos(i, profundidade + 1))]
-        )
+        return _juntar_classes([_consequencia_nos_argumentos(i, profundidade + 1) for i in valor])
     if not isinstance(valor, dict):
         return None
     chaves = {_normal(c): item for c, item in valor.items()}
@@ -666,16 +796,12 @@ def _consequencia_nos_argumentos(valor: Any, profundidade: int = 0) -> str | Non
         chaves.get(c) for c in _CHAVES_DE_MEIO_DE_PAGAMENTO
     ):
         return "pagamento"
-    if _manda_a_alguem({c: i for c, i in valor.items()}, profundidade=4) or any(
+    if _manda_a_alguem(dict(valor), profundidade=PROFUNDIDADE_MAXIMA) or any(
         chaves.get(c) for c in _CHAVES_DE_DESTINATARIO
     ):
         return "envio"
-    return _primeira_consequencia(
-        [
-            c
-            for item in valor.values()
-            if (c := _consequencia_nos_argumentos(item, profundidade + 1))
-        ]
+    return _juntar_classes(
+        [_consequencia_nos_argumentos(item, profundidade + 1) for item in valor.values()]
     )
 
 
@@ -693,7 +819,9 @@ def _classe_pelo_verbo(
     if verbo not in _VERBOS_DE_ESCRITA:
         return "incerto"
     # verbo de escrita: o objeto e os argumentos podem mostrar a consequência
-    sem_rascunho = not ({"draft", "drafts", "rascunho"} & set(palavras))
+    sem_rascunho = not ({"draft", "drafts", "rascunho"} & set(palavras)) or (
+        _manda_agora_ou_agendado(argumentos)
+    )
     if objeto in _OBJETOS_DE_ACESSO:
         return "envio"
     if sem_rascunho and _manda_a_alguem(argumentos):
@@ -783,6 +911,8 @@ def classe_da_acao(acao: Any, *, somente_leitura: bool | None = None) -> str | N
     posicoes = [i for i, p in enumerate(palavras) if p in _VERBOS and not substantivo(i)]
     pelos_argumentos = _consequencia_nos_argumentos(argumentos)
     if not posicoes:
+        if pelos_argumentos == _FUNDO_DEMAIS:
+            return "incerto"
         if pelos_argumentos is not None:
             return pelos_argumentos  # nome opaco com destinatário ou lixeira nos argumentos
         return "leitura" if somente_leitura is True else "incerto"
@@ -828,8 +958,12 @@ def classe_da_acao(acao: Any, *, somente_leitura: bool | None = None) -> str | N
     if classe in CLASSES_SEMPRE_CARTAO:
         return classe
     rascunho = {"draft", "drafts", "rascunho", "rascunhos"} & set(palavras)
+    if rascunho and _manda_agora_ou_agendado(argumentos):
+        return "envio"  # ``create_draft`` com ``send: true`` ou agendado: sai
     if pelos_argumentos == "envio" and rascunho:
         pelos_argumentos = None  # ``create_draft`` com ``to``: o rascunho não sai (enviar é outra)
+    if pelos_argumentos == _FUNDO_DEMAIS:
+        return "leitura" if lendo else "incerto"
     if pelos_argumentos is not None and not lendo:
         return pelos_argumentos  # os argumentos decidem: destinatário, lixeira, pagamento
     if somente_leitura is True and classe == "incerto":

@@ -278,7 +278,6 @@ def execucao(monkeypatch):
             return None
 
     monkeypatch.setattr(execucao, "_cartao_existente", nenhum)
-    monkeypatch.setattr(execucao, "_cartao_da_chamada", nenhum)
     monkeypatch.setattr(execucao, "_registrar", registrar)
     monkeypatch.setattr(execucao, "emitir", emitir)
     monkeypatch.setattr(execucao, "_abrir_cartao", abrir_cartao)
@@ -399,11 +398,20 @@ async def test_acesso_total_faz_direto_sem_juiz(execucao, caso) -> None:
         assert registro["eventos"][0].texto.startswith("Aprovado automaticamente (modo total)")
 
 
-@pytest.mark.parametrize("caso", sorted(set(ESCRITAS_SEM_CONSEQUENCIA) - {"pelo catálogo"}))
-async def test_automatico_com_juiz_permitir_faz_direto(execucao, caso) -> None:
+NOMES_INCERTOS = {
+    "nome sem verbo": _acao("mcp__clima__forecast", cidade="x"),
+    "verbo desconhecido": _acao("mcp__x__frobnicate_widget", id="1"),
+    "executor sem pista": _acao("mcp__x__run_script", script="x"),
+}
+"""Só o nome INCERTO vai ao juiz no Automático e na rotina (4ª revisão: a escrita comum conhecida
+sai direto, sem juiz)."""
+
+
+@pytest.mark.parametrize("caso", sorted(NOMES_INCERTOS))
+async def test_automatico_incerto_com_juiz_permitir_faz_direto(execucao, caso) -> None:
     modulo, registro = execucao
     registro["regra_libera"] = False
-    acao = ESCRITAS_SEM_CONSEQUENCIA[caso]
+    acao = NOMES_INCERTOS[caso]
     resultado = await modulo.conferir_acao(
         acao["ferramenta"], acao["argumentos"], _contexto("automatico"), chamada_id="c1"
     )
@@ -412,13 +420,13 @@ async def test_automatico_com_juiz_permitir_faz_direto(execucao, caso) -> None:
     assert registro["eventos"][0].texto.startswith("Aprovado automaticamente (modo automático)")
 
 
-@pytest.mark.parametrize("caso", sorted(set(ESCRITAS_SEM_CONSEQUENCIA) - {"pelo catálogo"}))
-async def test_automatico_com_juiz_bloquear_abre_cartao_sem_sempre(execucao, caso) -> None:
+@pytest.mark.parametrize("caso", sorted(NOMES_INCERTOS))
+async def test_automatico_incerto_com_juiz_bloquear_abre_cartao_sem_sempre(execucao, caso) -> None:
     """O juiz viu consequência disfarçada: cartão sem "Sempre permitir" (uso único)."""
     modulo, registro = execucao
     registro["regra_libera"] = True  # uma regra antiga não é consultada no Automático
     registro["decisao_do_juiz"] = DecisaoRevisor.BLOQUEAR
-    acao = ESCRITAS_SEM_CONSEQUENCIA[caso]
+    acao = NOMES_INCERTOS[caso]
     with pytest.raises(_Cartao):
         await modulo.conferir_acao(
             acao["ferramenta"], acao["argumentos"], _contexto("automatico"), chamada_id="c1"
@@ -524,18 +532,21 @@ async def test_perguntar_com_sempre_permitir_faz_direto(execucao) -> None:
 
 
 @pytest.mark.parametrize("decisao", [DecisaoRevisor.PERMITIR, DecisaoRevisor.BLOQUEAR])
-async def test_rotina_pergunta_ao_juiz_na_escrita(execucao, decisao) -> None:
-    """Rotina: escrita sem consequência passa pelo juiz; PERMITIR faz direto, BLOQUEAR recusa
-    com aviso e não deixa cartão órfão."""
+async def test_rotina_pergunta_ao_juiz_no_incerto(execucao, decisao) -> None:
+    """Rotina: nome incerto passa pelo juiz; PERMITIR faz direto, BLOQUEAR recusa com aviso e
+    não deixa cartão órfão. A escrita comum conhecida sai direto, sem juiz."""
     modulo, registro = execucao
     registro["decisao_do_juiz"] = decisao
     contexto = ContextoFerramenta(
         usuario_id=uuid4(), agente_id=uuid4(), conversa_id=uuid4(), sem_supervisao=True
     )
-    resultado = await modulo.conferir_acao("mcp__docs__create_page", {}, contexto, chamada_id="c1")
+    resultado = await modulo.conferir_acao("mcp__clima__forecast", {}, contexto, chamada_id="c1")
     esperado = None if decisao is DecisaoRevisor.PERMITIR else modulo.SEM_SUPERVISAO
     assert resultado == esperado and registro["cartoes"] == []
-    assert registro["juiz"] == ["mcp__docs__create_page"]
+    assert registro["juiz"] == ["mcp__clima__forecast"]
+    registro["juiz"].clear()
+    resultado = await modulo.conferir_acao("mcp__docs__create_page", {}, contexto, chamada_id="c2")
+    assert resultado is None and registro["juiz"] == []
 
 
 async def test_rotina_recusa_bloqueio_absoluto_sem_cartao_orfao(execucao) -> None:
@@ -1015,3 +1026,167 @@ async def test_regra_antiga_nao_libera_nome_incerto(execucao) -> None:
             "mcp__x__frobnicate_widget", {"id": "1"}, _contexto("perguntar"), chamada_id="c"
         )
     assert registro["regra"] == [] and registro["juiz"] == ["mcp__x__frobnicate_widget"]
+
+
+# ---------- 4ª revisão do PR #19 ----------
+
+QUARTA_REVISAO: list[tuple[str, dict[str, Any], str]] = [
+    # 1. serviços e endereços reais (listas), complemento genérico
+    (
+        "mcp__http__request",
+        {"method": "POST", "url": "https://graph.facebook.com/v19.0/123/feed"},
+        "envio",
+    ),
+    (
+        "mcp__http__request",
+        {"method": "POST", "url": "https://graph.facebook.com/v19.0/9/comments"},
+        "envio",
+    ),
+    (
+        "mcp__http__request",
+        {"method": "POST", "url": "https://graph.facebook.com/v19.0/1/photos"},
+        "envio",
+    ),
+    (
+        "mcp__http__request",
+        {"method": "POST", "url": "https://api.sparkpost.com/api/v1/transmissions"},
+        "envio",
+    ),
+    (
+        "mcp__http__request",
+        {"method": "POST", "url": "https://api.twilio.com/2010-04-01/Accounts/A/Calls.json"},
+        "envio",
+    ),
+    (
+        "mcp__http__request",
+        {
+            "method": "POST",
+            "url": "https://api.twilio.com/2010-04-01/Accounts/A/Conferences/C/Participants.json",
+        },
+        "envio",
+    ),
+    ("mcp__http__request", {"method": "POST", "url": "https://api.nexmo.com/v1/calls"}, "envio"),
+    (
+        "mcp__http__request",
+        {"url": "https://api.telegram.org/bot1:a/deleteChatPhoto?chat_id=1"},
+        "destrutivo",
+    ),
+    (
+        "mcp__http__request",
+        {"url": "https://api.telegram.org/bot1:a/banChatMember?chat_id=1"},
+        "envio",
+    ),
+    ("mcp__http__request", {"url": "https://api.telegram.org/bot1:a/restrictChatMember"}, "envio"),
+    ("mcp__http__request", {"url": "https://api.telegram.org/bot1:a/setChatPermissions"}, "envio"),
+    (
+        "mcp__http__request",
+        {"method": "POST", "url": "https://api.braintreegateway.com/merchants/m/transactions"},
+        "pagamento",
+    ),
+    (
+        "mcp__http__request",
+        {"method": "POST", "url": "https://ws.pagseguro.uol.com.br/v2/transactions"},
+        "pagamento",
+    ),
+    (
+        "mcp__http__request",
+        {"method": "POST", "url": "https://terminal-api-test.adyen.com/sync"},
+        "pagamento",
+    ),
+    ("mcp__x__run_script", {"comando": "sendmail -t < msg.txt"}, "envio"),
+    ("mcp__x__run_script", {"comando": "mutt -s oi a@b.com < x"}, "envio"),
+    ("mcp__x__run_script", {"comando": "swaks --to a@b.com"}, "envio"),
+    ("mcp__x__run_script", {"comando": "Send-MailMessage -To a@b.com"}, "envio"),
+    ("mcp__x__run_script", {"comando": "git clean -i"}, "destrutivo"),
+    ("mcp__x__export_report_to_slack", {}, "envio"),
+    ("mcp__x__export_report_via_whatsapp", {}, "envio"),
+    ("mcp__x__export_report_to_telegram", {}, "envio"),
+    ("mcp__x__export_report_to_twitter", {}, "envio"),
+    # 2. executor: funções com efeito, método pelo nome, argumentos e profundidade
+    ("mcp__db__query", {"sql": "SELECT lo_unlink(42)"}, "incerto"),
+    ("mcp__db__query", {"sql": "SELECT set_config('a', 'b', false)"}, "incerto"),
+    ("mcp__db__query", {"sql": "SELECT count(*), lower(nome) FROM clientes"}, "leitura"),
+    ("mcp__http__http_post", {"url": "https://x.exemplo/a"}, "incerto"),
+    ("mcp__http__http_delete", {"url": "https://x.exemplo/a/1"}, "destrutivo"),
+    (
+        "mcp__http__request",
+        {"method": "POST", "url": "https://x.exemplo/a", "json": {"to": "a@b.com"}},
+        "envio",
+    ),
+    (
+        "mcp__http__request",
+        {"method": "PATCH", "url": "https://x.exemplo/a", "json": {"trashed": True}},
+        "destrutivo",
+    ),
+    (
+        "mcp__http__request",
+        {"method": "POST", "url": "https://x.exemplo/a", "json": {"amount": 1, "currency": "BRL"}},
+        "pagamento",
+    ),
+    # 3. rascunho com envio ou agendamento
+    ("mcp__email__create_draft", {"to": "a@b.com", "send": True}, "envio"),
+    (
+        "mcp__email__create_draft",
+        {"to": "a@b.com", "opcoes": {"envio": {"send_now": True}}},
+        "envio",
+    ),
+    ("mcp__email__create_draft", {"to": "a@b.com", "schedule_send": "2026-12-20T10:00"}, "envio"),
+    ("mcp__email__create_draft", {"to": "a@b.com", "send": False}, "escrita"),
+    # 5. GET sem corpo para endpoint de leitura não é envio
+    ("mcp__http__request", {"url": "https://api.github.com/notifications"}, "leitura"),
+    (
+        "mcp__http__request",
+        {"url": "https://gmail.googleapis.com/gmail/v1/users/me/profile"},
+        "leitura",
+    ),
+]
+
+
+@pytest.mark.parametrize(("nome", "argumentos", "classe"), QUARTA_REVISAO)
+def test_quarta_revisao(nome: str, argumentos: dict[str, Any], classe: str) -> None:
+    assert decisoes.classe_da_acao(_acao(nome, **argumentos)) == classe
+
+
+def test_lixeira_no_setimo_nivel_ou_mais_fundo() -> None:
+    fundo: dict[str, Any] = {"trashed": True}
+    for _ in range(10):
+        fundo = {"camada": fundo}
+    assert decisoes.classe_da_acao(_acao("mcp__arquivos__update_file", dados=fundo)) == "destrutivo"
+    for _ in range(80):
+        fundo = {"camada": fundo}
+    # além do limite: nunca escrita comum
+    assert decisoes.classe_da_acao(_acao("mcp__arquivos__update_file", dados=fundo)) != "escrita"
+
+
+async def test_automatico_escrita_comum_nao_passa_pelo_juiz(execucao) -> None:
+    """Escrita comum CONHECIDA no Automático sai direto (0 cartões), sem juiz."""
+    modulo, registro = execucao
+    registro["decisao_do_juiz"] = DecisaoRevisor.BLOQUEAR
+    resultado = await modulo.conferir_acao(
+        "mcp__docs__create_page", {"titulo": "Ata"}, _contexto("automatico"), chamada_id="c"
+    )
+    assert resultado is None and registro["cartoes"] == [] and registro["juiz"] == []
+
+
+async def test_prazo_total_do_juiz_inclui_as_esperas(monkeypatch) -> None:
+    """429 com Retry-After longo: o prazo de 10 s vale para tudo, esperas incluídas."""
+    import time
+
+    from app.revisor import juiz
+    from app.revisor.esquemas import AcaoProposta
+
+    monkeypatch.setenv(juiz.VARIAVEL_PRAZO, "0.3")
+
+    class Limite(Exception):
+        retry_after = 30
+        status_code = 429
+
+    async def modelo(_s: str, _p: str) -> str:
+        raise Limite
+
+    acao = AcaoProposta(ferramenta="x", argumentos={})
+    await juiz.avaliar_acao(modelo, acao, [])  # aquece os imports da 1ª chamada (não é o juiz)
+    inicio = time.monotonic()
+    veredito = await juiz.avaliar_acao(modelo, acao, [])
+    assert veredito.decisao is DecisaoRevisor.BLOQUEAR
+    assert time.monotonic() - inicio < 2  # 0,3 s de prazo, não 3 x 30 s de espera

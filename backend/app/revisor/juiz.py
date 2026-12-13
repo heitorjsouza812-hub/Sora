@@ -28,8 +28,8 @@ from app.revisor.esquemas import AcaoProposta, AvaliacaoRevisor, Dano, DecisaoRe
 from app.sistema1.saida_json import SaidaInvalida, extrair_json
 
 PRAZO_PADRAO_SEGUNDOS = 10.0
-"""Prazo de cada tentativa do juiz. Era 5 s: modelo que pensa antes de responder estourava e o
-cartão abria à toa (falha fechada). Configurável por ``SORA_PRAZO_JUIZ_S``."""
+"""Prazo TOTAL do juiz, esperas de retry incluídas. Era 5 s: modelo que pensa antes de responder
+estourava e o cartão abria à toa (falha fechada). Configurável por ``SORA_PRAZO_JUIZ_S``."""
 VARIAVEL_PRAZO = "SORA_PRAZO_JUIZ_S"
 MAX_CARACTERES_PEDIDO = 400
 MAX_PEDIDOS = 5
@@ -144,15 +144,15 @@ async def avaliar_acao(
         prazo_segundos = prazo_do_juiz()
     prompt = montar_prompt_revisor(acao, pedidos_do_usuario, regras_bloqueio, segredos)
     try:
-        # O prazo vale para CADA tentativa; o limite por minuto do plano espera o retry-after
-        # (teto 60 s, 3 vezes) fora dele, em vez de cair direto no cartão por falha.
+        # O prazo é TOTAL: inclui as esperas do limite por minuto (retry-after). Estourou =
+        # BLOQUEAR (falha fechada); ninguém espera 3 vezes 30 s por um juiz.
         from app.llm.limite import com_espera_de_limite
 
-        texto = await com_espera_de_limite(
-            lambda: asyncio.wait_for(
-                chamar_modelo(carregar_prompt("juiz_rapido"), prompt), timeout=prazo_segundos
+        texto = await asyncio.wait_for(
+            com_espera_de_limite(
+                lambda: chamar_modelo(carregar_prompt("juiz_rapido"), prompt), dormir=dormir
             ),
-            dormir=dormir,
+            timeout=prazo_segundos,
         )
     except TimeoutError:
         return bloqueio("O revisor demorou demais; a decisão fica com você.")

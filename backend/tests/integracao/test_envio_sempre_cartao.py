@@ -362,8 +362,8 @@ async def test_matriz_do_revisor_conta_linhas_em_aprovacoes(
     for nome, somente_leitura in DIRETAS:
         juiz_antes = len(prompts_do_juiz)
         pausou, rodou, novos = await chamar(nome, somente_leitura)
-        # Automático: o juiz (aqui, PERMITIR) confere a consequência disfarçada; Acesso total não
-        assert len(prompts_do_juiz) - juiz_antes == (1 if permissao == "automatico" else 0)
+        # escrita comum conhecida: nem o Automático nem o Acesso total consultam o juiz
+        assert len(prompts_do_juiz) == juiz_antes
         if permissao == "perguntar":
             assert (pausou, rodou, len(novos)) == (True, 0, 1), nome
             assert novos[0].acao["ferramenta"] == nome
@@ -696,9 +696,9 @@ def _esperado(
         return (0, False) if rotina else (1, False)
     if modo == "perguntar":
         return 1, False  # tudo o que não é leitura abre cartão (o juiz só decide o "Sempre")
-    if modo == "total" and classe == "escrita":
-        return 0, True  # escrita comum conhecida: direto, sem juiz
-    # Automático, rotina e o incerto no Acesso total: o juiz decide (erro = BLOQUEAR)
+    if classe == "escrita":
+        return 0, True  # escrita comum conhecida: Automático, Acesso total e rotina, sem juiz
+    # nome incerto: o juiz decide em todos os modos (erro ou prazo = BLOQUEAR)
     if veredito == "PERMITIR":
         return 0, True
     return (0, False) if rotina else (1, False)
@@ -928,3 +928,81 @@ async def test_permitir_uma_vez_de_escrita_comum_vale_uma_vez(
         nome, args["args"], contexto, chamada_id=args["id"], somente_leitura=anotacao_depois
     )
     assert repetida and "já foi usada" in repetida
+
+
+# ---------------------------------------------------------------- 4ª revisão: uso único
+
+
+async def test_cartao_aprovado_nao_vale_para_outra_acao_com_a_mesma_chamada(
+    ambiente_fase_b: tuple[httpx.AsyncClient, async_sessionmaker, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """O "Enviar" dado a um ``send_message`` não libera um ``delete_file`` com a mesma
+    ``chamada_id``: a ação (conversa, ferramenta e argumentos) tem de ser a mesma."""
+    from langgraph.types import Command
+
+    cliente, fabrica, _ = ambiente_fase_b
+    email = "mesma-chamada@exemplo.com"
+    auth = await entrar(cliente, fabrica, email)
+    usuario, agente_id, conversa = await _bot_e_conversa(fabrica, email)
+    _juiz_que_permite(monkeypatch)
+    contexto = _contexto(usuario, agente_id, conversa, "perguntar")
+    envio, apagar = "mcp__chat__send_message", "mcp__arquivos__delete_file"
+    efeitos: list[dict[str, Any]] = []
+    id_fixo = f"c{uuid4().hex}"
+
+    def chamada(nome: str, **argumentos: Any) -> AIMessage:
+        return AIMessage(content="", tool_calls=[{"name": nome, "args": argumentos, "id": id_fixo}])
+
+    primeiro = _agente(
+        [_ferramenta(envio, efeitos)], contexto, chamada(envio, para="+55"), AIMessage("Fim.")
+    )
+    config = {"configurable": {"thread_id": f"{conversa}-1"}}
+    assert (await primeiro.ainvoke({"messages": [("user", PEDIDO)]}, config)).get("__interrupt__")
+    [cartao] = await _cartoes(fabrica, agente_id)
+    rota = f"/v1/aprovacoes/{cartao.id}/decidir"
+    (
+        await cliente.post(rota, headers=auth, json={"decisao": "permitir_uma_vez"})
+    ).raise_for_status()
+    await primeiro.ainvoke(Command(resume="permitir_uma_vez"), config)
+    assert [e["ferramenta"] for e in efeitos] == [envio]
+
+    segundo = _agente(
+        [_ferramenta(apagar, efeitos)], contexto, chamada(apagar, id="2"), AIMessage("Fim.")
+    )
+    config = {"configurable": {"thread_id": f"{conversa}-2"}}
+    pausa = await segundo.ainvoke({"messages": [("user", PEDIDO)]}, config)
+    assert pausa.get("__interrupt__"), "a aprovação do envio liberou outra ação"
+    assert [e["ferramenta"] for e in efeitos] == [envio]
+    assert len(await _cartoes(fabrica, agente_id)) == 2
+
+
+async def test_duas_execucoes_simultaneas_da_mesma_chamada_abrem_um_cartao(
+    ambiente_fase_b: tuple[httpx.AsyncClient, async_sessionmaker, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Duas execuções da mesma chamada ao mesmo tempo (retry concorrente): um cartão só."""
+    cliente, fabrica, _ = ambiente_fase_b
+    email = "corrida-cartao@exemplo.com"
+    await entrar(cliente, fabrica, email)
+    usuario, agente_id, conversa = await _bot_e_conversa(fabrica, email)
+    _juiz_que_permite(monkeypatch)
+    contexto = _contexto(usuario, agente_id, conversa, "perguntar")
+    nome = "mcp__arquivos__delete_file"
+    id_fixo = f"c{uuid4().hex}"
+
+    async def rodar(sufixo: str) -> dict[str, Any]:
+        agente = _agente(
+            [_ferramenta(nome, [])],
+            contexto,
+            AIMessage(content="", tool_calls=[{"name": nome, "args": {"id": "1"}, "id": id_fixo}]),
+            AIMessage("Fim."),
+        )
+        return await agente.ainvoke(
+            {"messages": [("user", PEDIDO)]},
+            {"configurable": {"thread_id": f"{conversa}-{sufixo}"}},
+        )
+
+    resultados = await asyncio.gather(rodar("a"), rodar("b"), rodar("c"))
+    assert all(r.get("__interrupt__") for r in resultados)
+    assert len(await _cartoes(fabrica, agente_id)) == 1

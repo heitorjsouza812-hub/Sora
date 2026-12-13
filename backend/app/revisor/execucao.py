@@ -44,7 +44,7 @@ from typing import Any
 from uuid import UUID
 
 from langgraph.types import interrupt
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from app.eventos.tipos import AprovacaoPedida
 from app.ferramentas.ambiente import emitir
@@ -205,28 +205,24 @@ async def _cartao_existente(
         return cartao.id, cartao.status, gravada
 
 
-async def _cartao_da_chamada(
-    contexto: ContextoFerramenta, chamada_id: str
-) -> tuple[UUID, StatusAprovacao, dict[str, Any]] | None:
-    """Cartão já aberto para esta ``chamada_id`` (qualquer classe ou anotação de agora): na
-    retomada e na repetição vale o que ficou gravado, nunca a classificação de novo."""
-    if not chamada_id:
-        return None
-    async with abrir_sessao() as sessao:
-        cartao = await sessao.scalar(
-            select(Aprovacao)
-            .where(
-                Aprovacao.usuario_id == contexto.usuario_id,
-                Aprovacao.agente_id == contexto.agente_id,
-                Aprovacao.etapa_id == contexto.etapa_id,
-                Aprovacao.acao["chamada_id"].astext == chamada_id,
-            )
-            .order_by(Aprovacao.expira_em.desc())
-            .limit(1)
+def _sem_marca(acao: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in acao.items() if k != MARCA_CONSEQUENCIA_DO_JUIZ}
+
+
+def _chave_da_trava(contexto: ContextoFerramenta, acao: dict[str, Any]) -> int:
+    """Chave de ``pg_advisory_xact_lock`` (inteiro de 64 bits com sinal) da chamada."""
+    import hashlib
+
+    texto = "|".join(
+        str(x)
+        for x in (
+            contexto.usuario_id,
+            contexto.agente_id,
+            contexto.conversa_id,
+            acao.get("chamada_id"),
         )
-        if cartao is None or not isinstance(cartao.acao, dict):
-            return None
-        return cartao.id, cartao.status, cartao.acao
+    )
+    return int.from_bytes(hashlib.sha256(texto.encode()).digest()[:8], "big", signed=True)
 
 
 async def _abrir_cartao(
@@ -242,6 +238,25 @@ async def _abrir_cartao(
     prazo = prazo_de_teste("SORA_PRAZO_APROVACAO_S", VALIDADE_DO_CARTAO.total_seconds())
     expira_em = datetime.now(UTC) + timedelta(seconds=prazo)
     async with abrir_sessao() as sessao:
+        # Duas execuções da mesma chamada ao mesmo tempo: a trava (por usuário, bot, conversa e
+        # chamada) faz a segunda esperar e achar o cartão da primeira, sem abrir outro.
+        await sessao.execute(select(func.pg_advisory_xact_lock(_chave_da_trava(contexto, acao))))
+        ja_aberto = await sessao.scalar(
+            select(Aprovacao.id)
+            .where(
+                Aprovacao.usuario_id == contexto.usuario_id,
+                Aprovacao.agente_id == contexto.agente_id,
+                Aprovacao.etapa_id == contexto.etapa_id,
+                or_(
+                    Aprovacao.acao == acao,
+                    Aprovacao.acao == _sem_marca(acao),
+                    Aprovacao.acao == {**_sem_marca(acao), MARCA_CONSEQUENCIA_DO_JUIZ: True},
+                ),
+            )
+            .limit(1)
+        )
+        if ja_aberto is not None:
+            return ja_aberto
         cartao = Aprovacao(
             usuario_id=contexto.usuario_id,
             etapa_id=contexto.etapa_id,
@@ -439,9 +454,13 @@ async def conferir_acao(
     obrigatorio = classe if classe in CLASSES_SEMPRE_CARTAO else None
     sempre = obrigatorio is not None
     if externa and not contexto.sem_supervisao:  # a rotina nunca abre cartão
-        gravado = await _cartao_da_chamada(contexto, chamada_id)
-        if gravado is not None:  # retomada ou repetição: vale o cartão, não a anotação de agora
-            proposta = await _preparar_acao(nome, argumentos, contexto)
+        # retomada ou repetição: vale o cartão gravado (não a anotação de agora), mas só se a
+        # ação for a MESMA: conversa, ferramenta, argumentos e chamada (com ou sem a marca do juiz)
+        proposta = await _preparar_acao(nome, argumentos, contexto)
+        gravado = await _cartao_existente(
+            contexto, acao_do_cartao(nome, proposta, contexto, chamada_id)
+        )
+        if gravado is not None:
             return await _usar_cartao(
                 contexto, proposta, rotulo_do_passo(nome, argumentos), *gravado
             )
@@ -503,9 +522,13 @@ async def conferir_acao(
             modo = modo_efetivo(await modo_de_permissao(contexto), contexto)
         if externa and not sempre and not bloqueada:
             perguntar = modo == "perguntar" and not contexto.sem_supervisao
-            if modo == "total" and classe == "escrita" and not contexto.sem_supervisao:
-                # escrita comum conhecida: o Acesso total faz direto, sem juiz
-                await anunciar_aprovacao_automatica(contexto, nome, modo, resumo, proposta)
+            if classe == "escrita" and (contexto.sem_supervisao or modo != "perguntar"):
+                # escrita comum CONHECIDA: Automático, Acesso total e rotina fazem direto, sem
+                # juiz (só o nome incerto vai ao juiz)
+                if contexto.sem_supervisao:
+                    await _registrar(contexto, proposta, resumo, None)
+                else:
+                    await anunciar_aprovacao_automatica(contexto, nome, modo, resumo, proposta)
                 return None
             # regra "Sempre permitir" antiga: só para escrita comum CONHECIDA; o nome incerto
             # passa sempre pelo juiz
