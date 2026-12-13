@@ -631,4 +631,24 @@ async def _retomar_pedido(
             ctx, usuario_id=usuario_id, conversa_id=UUID(conversa_id)
         ),
     )
+    if pedido is not None and not await _pedido_segue_valendo(ctx, pedido.id):
+        registro.info("Pedido %s parado antes de retomar pelo cartão", pedido.id)
+        return
     await _rodar_e_falar(ctx, contexto, modelos, antes=None, resposta={interrupcao: valor})
+
+
+async def _pedido_segue_valendo(ctx: dict[str, Any], pedido_id: UUID) -> bool:
+    """Relê o pedido logo antes de retomar, com a trava que o Parar segura do começo ao commit.
+
+    Um Parar em andamento faz esta leitura esperar e ver ``interrompida``; um pedido escondido
+    (refazer/editar) também não volta. A decisão do cartão pode ter saído antes do Parar: sem
+    esta conferência, a ação rodaria depois de o usuário ter parado o pedido.
+    """
+    async with ctx["sessoes"]() as sessao:
+        pedido = await sessao.scalar(
+            select(Mensagem)
+            .where(Mensagem.id == pedido_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+        return pedido is not None and pedido.visivel and pedido.estado != "interrompida"

@@ -2110,6 +2110,243 @@ async def test_parar_no_chat_direto_fecha_o_cartao_pendente(ambiente_http: Ambie
             ) == instrucoes_antes
 
 
+async def _pedido_do_cartao(amb: AmbienteHttp, conversa_id: UUID, cartao_id: UUID) -> UUID | None:
+    from app.agentes.checkpointer import pedidos_dos_cartoes
+
+    async with amb.fabrica() as sessao:
+        return (await pedidos_dos_cartoes(sessao, conversa_id)).get(cartao_id)
+
+
+async def _cartao_de_outro_pedido(
+    amb: AmbienteHttp, usuario_id: UUID, conversa_id: UUID, instrucoes: str
+) -> tuple[UUID, UUID]:
+    """Segundo pedido na mesma conversa, com cartão real e pausa gravada no checkpoint dele."""
+    chamadas = []
+
+    def roteiro(corpo: dict[str, Any], n: int) -> Any:
+        chamadas.append(n)
+        if len(chamadas) == 1:
+            return completar_ferramenta(
+                "propor_instrucoes", {"instrucoes": instrucoes, "motivo": "Pedido do usuário."}
+            )
+        return completar_texto("Confira o cartão.")
+
+    async with amb.fabrica() as sessao:
+        antes = set(
+            await sessao.scalars(select(Aprovacao.id).where(Aprovacao.usuario_id == usuario_id))
+        )
+        pedido = Mensagem(
+            conversa_id=conversa_id,
+            autor=AutorMensagem.USUARIO,
+            conteudo="Agora fale informal",
+            anexos=[],
+            visivel=True,
+        )
+        sessao.add(pedido)
+        await sessao.commit()
+        pedido_id = pedido.id
+    amb.provedor.responder = roteiro
+    await _enfileirar(amb.url_redis, "responder_direto", str(pedido_id))
+
+    async def cartao_novo() -> UUID | None:
+        async with amb.fabrica() as sessao:
+            ids = set(
+                await sessao.scalars(select(Aprovacao.id).where(Aprovacao.usuario_id == usuario_id))
+            )
+        novos = ids - antes
+        return next(iter(novos)) if novos else None
+
+    cartao_id = await esperar(cartao_novo, "o cartão do segundo pedido não apareceu")
+
+    async def pausa_gravada() -> bool:
+        return await _pedido_do_cartao(amb, conversa_id, cartao_id) == pedido_id
+
+    await esperar(pausa_gravada, "a pausa do segundo pedido não foi gravada")
+    return pedido_id, cartao_id
+
+
+async def _instrucoes_da_sora(amb: AmbienteHttp, usuario_id: UUID) -> str | None:
+    async with amb.fabrica() as sessao:
+        return await sessao.scalar(
+            select(Agente.instrucoes).where(
+                Agente.usuario_id == usuario_id, Agente.tipo == TipoAgente.SORA
+            )
+        )
+
+
+async def _esperas_por_trava(amb: AmbienteHttp) -> int:
+    async with amb.fabrica() as sessao:
+        return int(
+            await sessao.scalar(
+                text(
+                    "select count(*) from pg_stat_activity "
+                    "where datname = current_database() and wait_event_type = 'Lock'"
+                )
+            )
+        )
+
+
+@pytest.mark.parametrize("primeiro", ["parar", "permitir"])
+async def test_parar_e_permitir_juntos_nao_executam_a_acao(
+    ambiente_http: AmbienteHttp, primeiro: str
+) -> None:
+    """Permitir e Parar juntos no chat direto (revisão do #23): nenhum efeito, nas duas ordens.
+
+    O teste segura a linha do pedido, solta os dois pedidos HTTP na ordem pedida e só então
+    libera. Parar primeiro: o cartão expira e Permitir recebe 409. Permitir primeiro: a decisão
+    vale (204, ``permitida``), mas o worker relê o pedido parado e não retoma a ação.
+    """
+    from uuid import uuid4
+
+    from arq.jobs import Job
+
+    amb = ambiente_http
+    async with httpx.AsyncClient(base_url=amb.url_api, timeout=60) as cliente:
+        auth, uid = await usuario_com_modelo_http(
+            amb, cliente, f"corrida-{primeiro}-{uuid4()}@exemplo.com"
+        )
+        cartao = await _aprovacao_da_sora(amb, uid)
+        cid = UUID(cartao.acao["conversa_id"])
+
+        async def pedido_do_cartao() -> UUID | None:
+            # ``_aprovacao_da_sora`` espera qualquer pausa do banco; aqui, a deste cartão.
+            return await _pedido_do_cartao(amb, cid, cartao.id)
+
+        pedido_id = await esperar(pedido_do_cartao, "a pausa do cartão não foi gravada")
+        amb.provedor.responder = lambda corpo, n: completar_texto("Pronto.")
+        instrucoes_antes = await _instrucoes_da_sora(amb, uid)
+
+        def parar():
+            return cliente.post(f"/v1/conversas/{cid}/parar", headers=auth)
+
+        def permitir():
+            return cliente.post(
+                f"/v1/aprovacoes/{cartao.id}/decidir",
+                headers=auth,
+                json={"decisao": DecisaoAprovacao.PERMITIR_UMA_VEZ.value},
+            )
+
+        ordem = [parar, permitir] if primeiro == "parar" else [permitir, parar]
+        trava = amb.fabrica()
+        sessao_trava = await trava.__aenter__()
+        tarefas = []
+        try:
+            await sessao_trava.execute(
+                select(Mensagem.id).where(Mensagem.id == pedido_id).with_for_update()
+            )
+            for n, chamada in enumerate(ordem, start=1):
+                tarefa = asyncio.create_task(chamada())
+                tarefas.append(tarefa)
+
+                async def na_fila(tarefa=tarefa) -> bool:
+                    # parado na trava (atrás dos anteriores) ou já respondeu sem esperar nada
+                    esperando = sum(not t.done() for t in tarefas)
+                    return tarefa.done() or await _esperas_por_trava(amb) >= esperando
+
+                await esperar(na_fila, f"o {n}º pedido não chegou à trava")
+        finally:
+            await sessao_trava.rollback()
+            await trava.__aexit__(None, None, None)
+        respostas = dict(
+            zip([c.__name__ for c in ordem], await asyncio.gather(*tarefas), strict=True)
+        )
+
+        assert respostas["parar"].status_code == 202, respostas["parar"].text
+        if primeiro == "parar":
+            assert respostas["permitir"].status_code == 409, respostas["permitir"].text
+            status_final = StatusAprovacao.EXPIRADA
+        else:
+            assert respostas["permitir"].status_code == 204, respostas["permitir"].text
+            status_final = StatusAprovacao.PERMITIDA
+            fila = await create_pool(RedisSettings.from_dsn(amb.url_redis))
+            try:
+                await Job(f"aprovacao:{cartao.id}", redis=fila).result(timeout=30, poll_delay=0.1)
+            finally:
+                await fila.aclose()
+        async with amb.fabrica() as sessao:
+            assert (await sessao.get(Aprovacao, cartao.id)).status == status_final
+            assert (await sessao.get(Mensagem, pedido_id)).estado == "interrompida"
+        assert await _instrucoes_da_sora(amb, uid) == instrucoes_antes
+
+
+@pytest.mark.parametrize("acao", ["editar", "refazer"])
+async def test_editar_e_refazer_so_fecham_o_cartao_do_pedido_trocado(
+    ambiente_http: AmbienteHttp, acao: str
+) -> None:
+    """Editar/Refazer o 2º pedido fecha só o cartão dele; o do 1º segue e Permitir o retoma."""
+    from uuid import uuid4
+
+    from app.eventos.streams import canal_conversa
+
+    amb = ambiente_http
+    async with httpx.AsyncClient(base_url=amb.url_api, timeout=60) as cliente:
+        auth, uid = await usuario_com_modelo_http(
+            amb, cliente, f"troca-{acao}-{uuid4()}@exemplo.com"
+        )
+        primeiro = await _aprovacao_da_sora(amb, uid)
+        cid = UUID(primeiro.acao["conversa_id"])
+        pedido2, cartao2 = await _cartao_de_outro_pedido(
+            amb, uid, cid, "Responder em tom informal."
+        )
+        triagem = {
+            "primeira_resposta": "Certo.",
+            "modo": "direto",
+            "dificuldade": 1,
+            "especialistas": [],
+            "idioma": "pt-BR",
+            "confianca": 0.99,
+        }
+
+        def responder(corpo, n):
+            if not corpo.get("tools"):
+                return completar_texto(json.dumps(triagem))
+            return completar_texto("Pronto.")
+
+        amb.provedor.responder = responder
+        if acao == "editar":
+            r = await cliente.patch(
+                f"/v1/conversas/{cid}/mensagens/{pedido2}",
+                headers=auth,
+                json={"texto": "Fale do jeito de sempre"},
+            )
+        else:
+            async with amb.fabrica() as sessao:
+                resposta = Mensagem(
+                    conversa_id=cid, autor=AutorMensagem.SORA, conteudo="Confira o cartão."
+                )
+                sessao.add(resposta)
+                await sessao.commit()
+                resposta_id = resposta.id
+            r = await cliente.post(
+                f"/v1/conversas/{cid}/mensagens/{resposta_id}/refazer", headers=auth
+            )
+        assert r.status_code == 202, r.text
+
+        async with amb.fabrica() as sessao:
+            assert (await sessao.get(Aprovacao, cartao2)).status == StatusAprovacao.EXPIRADA
+            assert (await sessao.get(Aprovacao, primeiro.id)).status == StatusAprovacao.PENDENTE
+        eventos = await amb.redis.xrange(canal_conversa(cid))
+        resolvidos = [
+            json.loads(c["data"])["aprovacao_id"]
+            for _, c in eventos
+            if c["event"] == "aprovacao.resolvida"
+        ]
+        assert resolvidos == [str(cartao2)]
+
+        # O 1º pedido segue valendo: Permitir retoma e aplica a ação dele.
+        r = await cliente.post(
+            f"/v1/aprovacoes/{primeiro.id}/decidir",
+            headers=auth,
+            json={"decisao": DecisaoAprovacao.PERMITIR_UMA_VEZ.value},
+        )
+        assert r.status_code == 204, r.text
+
+        async def aplicou() -> bool:
+            return await _instrucoes_da_sora(amb, uid) == "Responder em tom formal."
+
+        await esperar(aplicou, "Permitir não retomou o primeiro pedido")
+
+
 async def test_rumo_resultado_da_cadeia_inclui_texto_e_anexos(ambiente_http):
     from uuid import uuid4
 
