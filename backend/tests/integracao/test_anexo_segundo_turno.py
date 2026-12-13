@@ -56,6 +56,18 @@ async def _enviar(
     return resposta.json()["anexo_id"]
 
 
+async def _enviar_com_tipo(
+    cliente: httpx.AsyncClient, auth: dict, nome: str, corpo: bytes, tipo: str
+) -> tuple[str, str]:
+    """Id e o MIME que o servidor gravou (vem da extensão: no Windows ``.csv`` vira
+    ``application/vnd.ms-excel``, no Linux ``text/csv``)."""
+    resposta = await cliente.post(
+        "/v1/anexos", files={"arquivo": (nome, corpo, tipo)}, headers=auth
+    )
+    assert resposta.status_code == 201, resposta.text
+    return resposta.json()["anexo_id"], resposta.json()["tipo"]
+
+
 def _espiar_modelo(monkeypatch: pytest.MonkeyPatch) -> list[list[BaseMessage]]:
     """Guarda cada chamada do bot ao modelo e, no 2º turno, lê o anexo antigo pelo id."""
     classe = classe_modelo_falso()
@@ -126,8 +138,10 @@ async def test_refaca_fevereiro_le_de_novo_o_anexo_do_primeiro_turno(
             },
         )
         assert bot.status_code == 201, bot.text
-        planilha = await _enviar(cliente, auth, "vendas.csv", PLANILHA, "text/csv")
-        foto = await _enviar(cliente, auth, "recibo.png", PNG, "image/png")
+        planilha, tipo_planilha = await _enviar_com_tipo(
+            cliente, auth, "vendas.csv", PLANILHA, "text/csv"
+        )
+        foto, tipo_foto = await _enviar_com_tipo(cliente, auth, "recibo.png", PNG, "image/png")
         # Nome com instrução: chega como dado dentro da cerca, nunca solto no histórico.
         maligno = await _enviar(cliente, auth, NOME_MALIGNO, b"a,b\n1,2\n", "text/csv")
 
@@ -192,8 +206,8 @@ async def test_refaca_fevereiro_le_de_novo_o_anexo_do_primeiro_turno(
     # O histórico do 2º turno leva a lista dos anexos do 1º, com o anexo_id.
     assert isinstance(antigo.content, str), "imagem de turno antigo não volta como imagem"
     assert "<anexos_do_usuario>" in antigo.content
-    assert f"vendas.csv (text/csv) — anexo_id: {planilha}" in antigo.content
-    assert f"recibo.png (image/png) — anexo_id: {foto}" in antigo.content
+    assert f"vendas.csv ({tipo_planilha}) — anexo_id: {planilha}" in antigo.content
+    assert f"recibo.png ({tipo_foto}) — anexo_id: {foto}" in antigo.content
     # Só a referência: nem o conteúdo da planilha, nem os bytes da imagem, nem o anexo alheio.
     assert "fevereiro,980" not in antigo.content
     assert "base64" not in antigo.content

@@ -292,44 +292,74 @@ def _qual(posicao: int, total: int) -> str:
     return "a imagem" if total == 1 else f"a {posicao}ª imagem"
 
 
-_MOTIVOS = re.compile(
-    r"\((passa de \d+ imagens por mensagem|passa de \d+ MB|não consegui abrir o arquivo)\)"
+_MOTIVOS_ANTIGOS = (
+    f"passa de {MAX_IMAGENS} imagens por mensagem",
+    f"passa de {MAX_BYTES_IMAGEM // (1024 * 1024)} MB",
+    "não consegui abrir o arquivo",
 )
-_FIM_SEM_VISAO = AVISO_SEM_VISAO.split("{quais}", 1)[1]
-_INICIO_SEM_VISAO = AVISO_SEM_VISAO.split("{quais}", 1)[0]
-_AVISO_SEM_VER = re.compile(
-    r"Não consegui mostrar ao modelo: (?P<itens>.+?)\.(?P<resto> As outras seguiram\.)?", re.S
+"""Os únicos motivos que o aviso antigo escrevia, com os números exatos (4 imagens, 5 MB)."""
+_FIM_DE_ITEM = re.compile(
+    r" \((" + "|".join(re.escape(m) for m in _MOTIVOS_ANTIGOS) + r")\)(; |\Z)"
 )
-_ITENS_NOVOS = re.compile(r"a( \d+ª)? imagem \([^()]+\)(; a \d+ª imagem \([^()]+\))*")
+_INICIO_SEM_VER = "Não consegui mostrar ao modelo: "
+_RESTO_SEM_VER = " As outras seguiram."
+_INICIO_SEM_VISAO, _FIM_SEM_VISAO = AVISO_SEM_VISAO.split("{quais}", 1)
+_ITEM_NOVO = re.compile(r"a( \d+ª)? imagem")
+
+
+def _itens_do_aviso_antigo(corpo: str) -> list[tuple[str, str]] | None:
+    """``nome (motivo); nome (motivo)`` → [(nome, motivo)], ou ``None`` se o corpo não é
+    exatamente essa estrutura. Um item só termina num motivo seguido de ``"; "`` ou do fim, então
+    um trecho igual a um motivo no meio do nome não cria item novo."""
+    itens: list[tuple[str, str]] = []
+    posicao = 0
+    for fim_de_item in _FIM_DE_ITEM.finditer(corpo):
+        nome = corpo[posicao : fim_de_item.start()]
+        if not nome.strip() or fim_de_item.start() < posicao:
+            return None
+        itens.append((nome, fim_de_item[1]))
+        posicao = fim_de_item.end()
+    if not itens or posicao != len(corpo) or corpo.endswith("; "):
+        return None
+    return itens
 
 
 def aviso_sem_nome(texto: str) -> str:
     """Aviso de imagem gravado antes do #22 (com o nome do arquivo) reescrito sem o nome.
 
-    O aviso é fala do bot e volta ao modelo como ``AIMessage``, fora da cerca. Só existiram
-    dois modelos de texto fixo desde a etapa 6 (``e42c051``): o de modelo sem visão e o de
-    imagens que não seguiram. Reconhece a mensagem INTEIRA pelo começo e pelo fim fixos; o que
-    não casa (outra fala, aviso no formato novo) passa igual."""
+    O aviso é fala do bot e volta ao modelo como ``AIMessage``, fora da cerca. Desde a etapa 6
+    (``e42c051``) só existiram dois textos fixos, e só a mensagem INTEIRA igual a um deles é
+    reescrita; qualquer outra fala do bot (mesmo começando igual) passa igual:
+
+    - modelo sem visão: ``AVISO_SEM_VISAO`` com ``"a imagem <nome>"`` ou
+      ``"as imagens <nome>, <nome>"``;
+    - imagens que não seguiram: ``"Não consegui mostrar ao modelo: "`` + itens
+      ``"<nome> (<motivo>)"`` separados por ``"; "`` + ``"."`` + opcional
+      ``" As outras seguiram."``, com os três motivos exatos de ``_MOTIVOS_ANTIGOS``."""
     if texto.startswith(_INICIO_SEM_VISAO) and texto.endswith(_FIM_SEM_VISAO):
         quais = texto[len(_INICIO_SEM_VISAO) : -len(_FIM_SEM_VISAO)]
-        if quais.startswith("as imagens ") and quais != "as imagens que você anexou":
-            if not re.fullmatch(r"as \d+ imagens que você anexou", quais):
-                return AVISO_SEM_VISAO.format(quais="as imagens que você anexou")
-        elif quais.startswith("a imagem ") and quais != "a imagem que você anexou":
-            return AVISO_SEM_VISAO.format(quais="a imagem que você anexou")
+        for prefixo, novo in (
+            ("a imagem ", "a imagem que você anexou"),
+            ("as imagens ", "as imagens que você anexou"),
+        ):
+            nome = quais.removeprefix(prefixo)
+            if nome != quais and nome.strip() and not nome.startswith("que você anexou"):
+                if not re.fullmatch(r"\d+ imagens que você anexou", quais.removeprefix("as ")):
+                    return AVISO_SEM_VISAO.format(quais=novo)
         return texto
-    casou = _AVISO_SEM_VER.fullmatch(texto)
-    if casou is None or _ITENS_NOVOS.fullmatch(casou["itens"]):
+    if not texto.startswith(_INICIO_SEM_VER):
         return texto
-    motivos = _MOTIVOS.findall(casou["itens"])
-    quantas = len(motivos)
-    if quantas == 0:
-        novo = "Não consegui mostrar ao modelo algumas imagens que você anexou."
-    else:
-        imagens = "1 imagem" if quantas == 1 else f"{quantas} imagens"
-        unicos = "; ".join(dict.fromkeys(motivos))
-        novo = f"Não consegui mostrar ao modelo {imagens} que você anexou ({unicos})."
-    return novo + (casou["resto"] or "")
+    corpo = texto[len(_INICIO_SEM_VER) :]
+    resto = _RESTO_SEM_VER if corpo.endswith(_RESTO_SEM_VER) else ""
+    corpo = corpo.removesuffix(resto)
+    if not corpo.endswith("."):
+        return texto
+    itens = _itens_do_aviso_antigo(corpo[:-1])
+    if itens is None or all(_ITEM_NOVO.fullmatch(nome) for nome, _ in itens):
+        return texto  # não é o aviso antigo, ou já é o formato novo (sem nome)
+    imagens = "1 imagem" if len(itens) == 1 else f"{len(itens)} imagens"
+    motivos = "; ".join(dict.fromkeys(motivo for _, motivo in itens))
+    return f"Não consegui mostrar ao modelo {imagens} que você anexou ({motivos}).{resto}"
 
 
 async def montar_entrada(

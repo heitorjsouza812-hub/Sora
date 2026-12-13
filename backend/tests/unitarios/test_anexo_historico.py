@@ -390,3 +390,54 @@ async def test_aviso_novo_e_outras_falas_passam_iguais() -> None:
         f"{ANTIGO_SEM_VISAO} E mais uma coisa.",  # algo depois do aviso: não é o aviso
     ):
         assert aviso_sem_nome(fala) == fala
+
+
+# ---- 4ª revisão do #22: o casamento só pega a estrutura exata dos dois avisos antigos
+
+
+@pytest.mark.parametrize(
+    "fala",
+    [
+        # Fala legítima do bot sobre uma tabela: começa igual, mas não é o aviso.
+        "Não consegui mostrar ao modelo: a tabela tem 30 colunas e passa do limite de leitura.",
+        "Não consegui mostrar ao modelo: a tabela inteira. Vou resumir as colunas principais.",
+        "Não consegui mostrar ao modelo: planilha.xlsx (passa de 10 MB).",  # motivo que não existe
+        "Não consegui mostrar ao modelo: foto.png (passa de 5 MB)",  # sem o ponto final
+        "Não consegui mostrar ao modelo: foto.png (passa de 5 MB).\nDepois eu tento de novo.",
+        "Não consegui mostrar ao modelo: (passa de 5 MB).",  # item sem nome
+        # O último item sem motivo: não é a estrutura "nome (motivo); nome (motivo).".
+        "Não consegui mostrar ao modelo: a.png (passa de 5 MB); b.png.",
+    ],
+)
+def test_fala_que_so_parece_o_aviso_passa_igual(fala: str) -> None:
+    assert aviso_sem_nome(fala) == fala
+
+
+def test_nome_com_trecho_de_motivo_nao_muda_a_contagem() -> None:
+    antigo = (
+        "Não consegui mostrar ao modelo: foto (passa de 5 MB) cópia.png "
+        "(não consegui abrir o arquivo). As outras seguiram."
+    )
+    assert aviso_sem_nome(antigo) == (
+        "Não consegui mostrar ao modelo 1 imagem que você anexou "
+        "(não consegui abrir o arquivo). As outras seguiram."
+    )
+    dois = (
+        "Não consegui mostrar ao modelo: a (passa de 5 MB).png (passa de 5 MB); "
+        "b.png (não consegui abrir o arquivo)."
+    )
+    assert aviso_sem_nome(dois) == (
+        "Não consegui mostrar ao modelo 2 imagens que você anexou "
+        "(passa de 5 MB; não consegui abrir o arquivo)."
+    )
+
+
+@pytest.mark.parametrize(
+    "fala",
+    [
+        f"{AVISO_SEM_VISAO.split('{quais}')[0]}a tabela.{AVISO_SEM_VISAO.split('{quais}')[1]}",
+        f"{AVISO_SEM_VISAO.split('{quais}')[0]}a imagem {AVISO_SEM_VISAO.split('{quais}')[1]}",
+    ],
+)
+def test_aviso_sem_visao_so_casa_com_a_imagem_e_nome(fala: str) -> None:
+    assert aviso_sem_nome(fala) == fala
