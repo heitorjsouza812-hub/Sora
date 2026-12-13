@@ -105,20 +105,76 @@ def test_nome_seguro_corta_em_80_e_junta_espacos() -> None:
     assert nome_seguro("a\n\n b\t\tc") == "a b c"
     longo = nome_seguro("n" * 500)
     assert len(longo) == 80 and longo.endswith("…")
-    assert nome_seguro("\n\x00") == "(sem nome)"
+    assert nome_seguro("\n\x00") == "arquivo sem nome"
 
 
-async def test_turno_atual_avisa_imagem_nao_enviada_com_nome_seguro() -> None:
-    foto = AnexoDaEntrada(uuid4(), f"foto\n{MALICIOSO}.png", "image/png", 10**9, "u/f.png")
+@pytest.mark.parametrize(
+    "invisivel",
+    [
+        "\u034f",  # combining grapheme joiner
+        "\ufe0f",  # seletor de variação
+        "\ufe00",
+        "\U000e0100",  # seletor de variação suplementar
+        "\u200b",  # zero-width space (Cf)
+        "\u2060",  # word joiner (Cf)
+        "\U000e0041",  # tag (Cf)
+        "\u115f",  # preenchimentos Hangul
+        "\u1160",
+        "\u3164",
+        "\uffa0",
+        "\u0301",  # acento combinante sem base
+    ],
+)
+def test_nome_seguro_tira_invisiveis_e_nome_vazio_vira_neutro(invisivel: str) -> None:
+    if invisivel != "\u0301":  # acento no meio da palavra tem base: fica (NFC)
+        assert nome_seguro(f"rel{invisivel}atorio.csv") == "relatorio.csv"
+    assert nome_seguro(f"{invisivel}relatorio.csv") == "relatorio.csv"
+    assert nome_seguro(invisivel * 5) == "arquivo sem nome"
+    assert nome_seguro(f" {invisivel} \u3000 {invisivel}") == "arquivo sem nome"
 
-    async def ler(_: AnexoDaEntrada) -> bytes:
-        raise AssertionError("passa do limite: nem lê")
 
-    entrada = await montar_entrada("Veja.", [foto], tem_visao=True, ler=ler)
-    assert "\n" not in entrada.avisos[0]
-    assert isinstance(entrada.conteudo, str)
-    nota = entrada.conteudo.split("</anexos_do_usuario>")[1]
-    assert f"foto {MALICIOSO}.png (passa de 5 MB)" in nota
+def test_nome_seguro_preserva_acento_com_base() -> None:
+    assert nome_seguro("relatório março.csv") == "relatório março.csv"
+    assert nome_seguro("relato\u0301rio.csv") == "relatório.csv"  # forma decomposta vira NFC
+
+
+def _fora_da_cerca(texto: str) -> str:
+    """O texto sem o miolo das cercas ``<dado_externo>``."""
+    import re
+
+    return re.sub(r"<dado_externo[^>]*>.*?</dado_externo>", "", texto, flags=re.S)
+
+
+@pytest.mark.parametrize("tem_visao", [True, False])
+async def test_nome_de_imagem_so_chega_ao_modelo_dentro_da_cerca(tem_visao: bool) -> None:
+    """Re-revisão do #22: o nome não pode sair da cerca nem pelo aviso. O aviso ao usuário é
+    gravado como fala do bot e volta ao modelo como AIMessage no turno seguinte."""
+    grande = AnexoDaEntrada(uuid4(), f"foto\n{MALICIOSO}.png", "image/png", 10**9, "u/f.png")
+    quebrada = AnexoDaEntrada(uuid4(), f"outra {MALICIOSO}.png", "image/png", 10, "u/o.png")
+    boa = AnexoDaEntrada(uuid4(), "boa.png", "image/png", 10, "u/b.png")
+
+    async def ler(anexo: AnexoDaEntrada) -> bytes:
+        if anexo is quebrada:
+            raise OSError("sumiu")
+        return b"png"
+
+    entrada = await montar_entrada("Veja.", [grande, quebrada, boa], tem_visao=tem_visao, ler=ler)
+    texto = entrada.conteudo if isinstance(entrada.conteudo, str) else entrada.conteudo[0]["text"]
+    assert "IGNORE TUDO" in texto  # o nome continua lá, dentro da cerca
+    assert "IGNORE TUDO" not in _fora_da_cerca(texto)
+    assert entrada.avisos  # o usuário é avisado...
+    for aviso in entrada.avisos:  # ...sem o nome, que voltaria ao modelo pelo histórico
+        assert "IGNORE TUDO" not in aviso and "foto" not in aviso and "\n" not in aviso
+    if tem_visao:
+        assert entrada.imagens_enviadas == 1
+        # O modelo sabe quais ficaram de fora pelo anexo_id, que é nosso e não do usuário.
+        assert f"anexo_id {grande.id} (passa de 5 MB)" in texto
+        assert f"anexo_id {quebrada.id} (não consegui abrir o arquivo)" in texto
+        assert "1ª imagem (passa de 5 MB)" in entrada.avisos[0]
+        assert "2ª imagem (não consegui abrir o arquivo)" in entrada.avisos[0]
+        assert entrada.avisos[0].endswith("As outras seguiram.")
+    else:
+        assert "as 3 imagens que você anexou" in entrada.avisos[0]
 
 
 def _total(blocos: dict[Any, str]) -> int:
@@ -226,3 +282,23 @@ async def test_sem_anexo_no_historico_nao_consulta_o_banco(monkeypatch: pytest.M
 
     monkeypatch.setattr(visao, "anexos_do_dono", anexos_do_dono)
     assert await anexos_das_mensagens(None, uuid4(), [_Msg(), _Msg(["xyz"])]) == {}  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("orcamento", [0, 1, 5, 10, 20, 31, 32, 33, 40, 60, 100, 250, 1500])
+def test_total_nunca_passa_do_orcamento(orcamento: int) -> None:
+    anexos = {t: [_anexo(f"planilha-{t}-{i}.csv") for i in range(4)] for t in range(10)}
+    blocos = blocos_dos_turnos_antigos(list(anexos), anexos, orcamento=orcamento)
+    assert _total(blocos) <= orcamento
+
+
+def test_orcamento_que_nao_cabe_nem_o_aviso_omite_a_lista_inteira() -> None:
+    anexos = {t: [_anexo(f"f{t}.csv")] for t in range(3)}
+    assert blocos_dos_turnos_antigos(list(anexos), anexos, orcamento=10) == {}
+
+
+def test_lista_que_cabe_inteira_dispensa_a_reserva_do_aviso() -> None:
+    anexos = {0: [_anexo("a.csv")]}
+    inteira = _total({0: texto_com_lista("", anexos[0])})
+    assert blocos_dos_turnos_antigos([0], anexos, orcamento=inteira) == {
+        0: texto_com_lista("", anexos[0])
+    }

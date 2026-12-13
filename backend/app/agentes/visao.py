@@ -96,26 +96,58 @@ def _escapar(texto: str) -> str:
     return texto.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def _seguro(texto: str, limite: int) -> str:
-    """Uma linha só e curta: tira quebra de linha e caracteres de controle (inclusive os
-    invisíveis de formatação), junta os espaços e corta em ``limite`` caracteres."""
+NOME_VAZIO = "arquivo sem nome"
+TIPO_VAZIO = "tipo desconhecido"
+_INVISIVEIS = frozenset("\u034f\u115f\u1160\u2800\u3164\uffa0")
+"""Somem sem deixar espaço: o combining grapheme joiner e os preenchimentos que desenham
+nada (Hangul e o braille em branco). Os de formatação (Cf) e os seletores de variação entram
+pela categoria e pela faixa em ``_invisivel``."""
+
+
+def _invisivel(c: str) -> bool:
     import unicodedata
 
-    limpo = "".join(
-        " " if unicodedata.category(c)[0] in ("C", "Z") and c != " " else c for c in texto
+    codigo = ord(c)
+    return (
+        c in _INVISIVEIS
+        or 0xFE00 <= codigo <= 0xFE0F
+        or 0xE0100 <= codigo <= 0xE01EF
+        or unicodedata.category(c) == "Cf"
     )
-    limpo = " ".join(limpo.split())
+
+
+def _seguro(texto: str, limite: int, vazio: str) -> str:
+    """Uma linha só, curta e visível.
+
+    Normaliza em NFC; tira os invisíveis (formatação, seletores de variação, preenchimentos) e
+    as marcas combinantes sem base; troca quebra de linha, controle e espaços especiais por um
+    espaço; junta os espaços e corta em ``limite`` caracteres. Sem nada visível, ``vazio``."""
+    import unicodedata
+
+    saida: list[str] = []
+    for c in unicodedata.normalize("NFC", texto):
+        if _invisivel(c):
+            continue
+        categoria = unicodedata.category(c)
+        if categoria[0] in ("C", "Z"):
+            saida.append(" ")
+        elif categoria in ("Mn", "Me") and (not saida or saida[-1] == " "):
+            continue  # marca combinante sem base
+        else:
+            saida.append(c)
+    limpo = " ".join("".join(saida).split())
     if len(limpo) > limite:
         limpo = limpo[: limite - 1].rstrip() + "…"
-    return limpo or "(sem nome)"
+    return limpo or vazio
 
 
 def nome_seguro(nome: str) -> str:
-    return _seguro(nome, MAX_NOME)
+    return _seguro(nome, MAX_NOME, NOME_VAZIO)
 
 
 def _linha(anexo: AnexoDaEntrada) -> str:
-    nome, tipo = _escapar(nome_seguro(anexo.nome)), _escapar(_seguro(anexo.tipo, MAX_TIPO))
+    nome = _escapar(nome_seguro(anexo.nome))
+    tipo = _escapar(_seguro(anexo.tipo, MAX_TIPO, TIPO_VAZIO))
     return f"- {nome} ({tipo}) — anexo_id: {anexo.id}"
 
 
@@ -172,9 +204,22 @@ def blocos_dos_turnos_antigos(
     "+N anexos anteriores" na mensagem mais velha que tinha anexo. Não há ferramenta que liste
     anexos, então a linha só diz que eles existem."""
     vistos: set[UUID] = set()
+    todos: dict[Any, list[AnexoDaEntrada]] = {}
+    for mensagem_id in reversed(ids_em_ordem):
+        novos = [a for a in anexos.get(mensagem_id, ()) if a.id not in vistos]
+        vistos.update(a.id for a in novos)
+        if novos:
+            todos[mensagem_id] = novos
+    inteira = {mensagem_id: _lista(lista) for mensagem_id, lista in todos.items()}
+    if _tokens("".join(inteira.values())) <= orcamento:
+        return inteira  # cabe tudo: nem precisa reservar a linha "+N"
+    reserva = _tokens(_lista([], _nota_de_omitidos(10**6)))
+    if reserva > orcamento:
+        return {}  # nem a linha "+N" cabe: a lista dos turnos antigos sai inteira
+
+    vistos = set()
     mantidos: dict[Any, list[AnexoDaEntrada]] = {}
     omitidos: set[UUID] = set()
-    reserva = _tokens(_lista([], _nota_de_omitidos(10**6)))
     gasto = 0
     for mensagem_id in reversed(ids_em_ordem):
         desta: list[AnexoDaEntrada] = []
@@ -199,6 +244,8 @@ def blocos_dos_turnos_antigos(
     if omitidos:
         mais_velha = next(i for i in ids_em_ordem if anexos.get(i))
         blocos[mais_velha] = _lista(mantidos.get(mais_velha, []), _nota_de_omitidos(len(omitidos)))
+    if _tokens("".join(blocos.values())) > orcamento:  # trava final: nunca passa do teto
+        return {}
     return blocos
 
 
@@ -229,10 +276,15 @@ async def anexos_das_mensagens(
     }
 
 
-def _quais(nomes: list[str]) -> str:
-    if len(nomes) == 1:
-        return f"a imagem {nomes[0]}"
-    return "as imagens " + ", ".join(nomes)
+def _quais(quantas: int) -> str:
+    """Sem o nome: o aviso vira fala do bot e volta ao modelo no histórico, fora da cerca."""
+    if quantas == 1:
+        return "a imagem que você anexou"
+    return f"as {quantas} imagens que você anexou"
+
+
+def _qual(posicao: int, total: int) -> str:
+    return "a imagem" if total == 1 else f"a {posicao}ª imagem"
 
 
 async def montar_entrada(
@@ -252,34 +304,33 @@ async def montar_entrada(
         return EntradaDoUsuario(conteudo=cabecalho)
 
     if not tem_visao:
-        nomes = [nome_seguro(a.nome) for a in imagens]
         if not usuario_avisado:  # grupo: não há mensagem avulsa do bot; ele avisa no resultado
             return EntradaDoUsuario(conteudo=f"{cabecalho}\n\n{NOTA_SEM_VISAO_NO_GRUPO}")
         return EntradaDoUsuario(
             conteudo=f"{cabecalho}\n\n{NOTA_SEM_VISAO}",
-            avisos=[AVISO_SEM_VISAO.format(quais=_quais(nomes))],
+            avisos=[AVISO_SEM_VISAO.format(quais=_quais(len(imagens)))],
         )
 
     blocos: list[dict[str, Any]] = []
-    sem_ver: list[tuple[str, str]] = []  # (nome seguro, motivo)
+    # (posição entre as imagens, imagem, motivo). O nome do arquivo não entra nos avisos: ao
+    # usuário vai a posição; ao modelo, o anexo_id (o nome já está na lista, dentro da cerca).
+    sem_ver: list[tuple[int, AnexoDaEntrada, str]] = []
     limite_mb = MAX_BYTES_IMAGEM // (1024 * 1024)
-    for imagem in imagens:
+    for posicao, imagem in enumerate(imagens, start=1):
         if len(blocos) >= MAX_IMAGENS:
-            sem_ver.append(
-                (nome_seguro(imagem.nome), f"passa de {MAX_IMAGENS} imagens por mensagem")
-            )
+            sem_ver.append((posicao, imagem, f"passa de {MAX_IMAGENS} imagens por mensagem"))
             continue
         if imagem.tamanho > MAX_BYTES_IMAGEM:
-            sem_ver.append((nome_seguro(imagem.nome), f"passa de {limite_mb} MB"))
+            sem_ver.append((posicao, imagem, f"passa de {limite_mb} MB"))
             continue
         try:
             dados = await ler(imagem)
         except Exception:
             registro.warning("não consegui ler a imagem %s", imagem.id, exc_info=True)
-            sem_ver.append((nome_seguro(imagem.nome), "não consegui abrir o arquivo"))
+            sem_ver.append((posicao, imagem, "não consegui abrir o arquivo"))
             continue
         if len(dados) > MAX_BYTES_IMAGEM:
-            sem_ver.append((nome_seguro(imagem.nome), f"passa de {limite_mb} MB"))
+            sem_ver.append((posicao, imagem, f"passa de {limite_mb} MB"))
             continue
         codigo = base64.b64encode(dados).decode("ascii")
         blocos.append(
@@ -290,8 +341,9 @@ async def montar_entrada(
     texto_final = cabecalho
     if sem_ver:
         resto = " As outras seguiram." if blocos else ""
-        para_usuario = "; ".join(f"{nome} ({motivo})" for nome, motivo in sem_ver)
-        para_modelo = "; ".join(f"{_escapar(nome)} ({motivo})" for nome, motivo in sem_ver)
+        total = len(imagens)
+        para_usuario = "; ".join(f"{_qual(p, total)} ({motivo})" for p, _, motivo in sem_ver)
+        para_modelo = "; ".join(f"anexo_id {a.id} ({motivo})" for _, a, motivo in sem_ver)
         avisos.append("Não consegui mostrar ao modelo: " + para_usuario + "." + resto)
         texto_final += (
             "\n\nNão foi possível enviar estas imagens a você (o usuário já foi avisado): "
