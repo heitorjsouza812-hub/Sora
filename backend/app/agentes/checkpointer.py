@@ -78,6 +78,60 @@ async def pausa_da_conversa(
     return None
 
 
+PEDIDO_NA_THREAD = ":pedido:"
+
+
+def pedido_da_thread(thread: str) -> UUID | None:
+    """``conversa:{id}:pedido:{mensagem_id}`` → ``mensagem_id`` (o pedido do usuário)."""
+    if PEDIDO_NA_THREAD not in thread:
+        return None
+    try:
+        return UUID(thread.rsplit(PEDIDO_NA_THREAD, 1)[1])
+    except ValueError:
+        return None
+
+
+async def pedidos_dos_cartoes(sessao, conversa_id: UUID) -> dict[UUID, UUID]:
+    """Cartão (aprovação ou pergunta) → pedido do usuário cujo turno pausou nele.
+
+    Vem da pausa gravada no checkpoint de cada pedido (``conversa:{id}:pedido:{mensagem_id}``),
+    que é onde o worker procura o cartão para retomar (``pausa_da_conversa``). Cartão cuja pausa
+    ainda não foi gravada fica fora. Sem as tabelas do checkpointer (nenhum turno rodou), vazio.
+    """
+    from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+    from sqlalchemy import text
+
+    if await sessao.scalar(text("SELECT to_regclass('checkpoint_writes')")) is None:
+        return {}
+    linhas = await sessao.execute(
+        text(
+            "SELECT thread_id, type, blob FROM checkpoint_writes "
+            "WHERE thread_id LIKE :pedidos AND checkpoint_ns = '' AND channel = '__interrupt__'"
+        ),
+        {"pedidos": f"{thread_da_conversa(conversa_id)}{PEDIDO_NA_THREAD}%"},
+    )
+    serde = JsonPlusSerializer()
+    cartoes: dict[UUID, UUID] = {}
+    for thread, tipo, blob in linhas:
+        pedido = pedido_da_thread(thread)
+        if pedido is None:
+            continue
+        try:
+            pausas = serde.loads_typed((tipo, bytes(blob)))
+        except Exception:  # pausa ilegível não muda nada: o cartão fica sem pedido conhecido
+            continue
+        for pausa in pausas if isinstance(pausas, list | tuple) else [pausas]:
+            valor = getattr(pausa, "value", None)
+            if not isinstance(valor, dict):
+                continue
+            for chave in ("aprovacao_id", "pergunta_id"):
+                try:
+                    cartoes[UUID(str(valor[chave]))] = pedido
+                except (KeyError, ValueError):
+                    pass
+    return cartoes
+
+
 async def abrir_checkpointer(
     database_url: str, *, tamanho_do_pool: int = TAMANHO_DO_POOL
 ) -> AsyncPostgresSaver:

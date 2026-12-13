@@ -19,7 +19,7 @@ from app.eventos.streams import publicar_evento
 from app.eventos.tipos import AprovacaoResolvida
 from app.modelos.enumeracoes import DecisaoAprovacao, StatusAprovacao
 from app.modelos.esquemas import DecisaoAprovacaoEntrada
-from app.modelos.tabelas import Aprovacao, Cadeia, Conversa, Etapa, RegraPermissao
+from app.modelos.tabelas import Aprovacao, Cadeia, Conversa, Etapa, Mensagem, RegraPermissao
 from app.revisor.decisoes import SO_UMA_VEZ, aceita_sempre, condicao_da_regra
 
 roteador = APIRouter(
@@ -42,6 +42,70 @@ SOB_CONTROLE = (
     "Um bot está usando o seu computador agora. "
     "Pause ou pare o controle antes de decidir este pedido."
 )
+
+
+PEDIDO_PARADO = "Este pedido foi parado. Nada dele vai continuar."
+
+
+async def _travar_pedido_do_cartao(
+    sessao: AsyncSession, usuario_id: UUID, aprovacao_id: UUID
+) -> Mensagem | None:
+    """Pedido direto (Sora ou bot) do cartão, travado **antes** do cartão.
+
+    É a mesma ordem do Parar (``api/conversas.py:_pedir_parada``: pedido, depois cartões), então
+    as duas rotas não se cruzam: uma espera a outra terminar. Cartão de cadeia, de grupo ou cuja
+    pausa ainda não foi gravada não tem pedido aqui; o worker confere de novo ao retomar.
+    """
+    from app.agentes.checkpointer import pedidos_dos_cartoes
+
+    linha = (
+        await sessao.execute(
+            select(Aprovacao.etapa_id, Aprovacao.acao).where(
+                Aprovacao.id == aprovacao_id, Aprovacao.usuario_id == usuario_id
+            )
+        )
+    ).first()
+    if linha is None or linha.etapa_id is not None or not isinstance(linha.acao, dict):
+        return None
+    try:
+        conversa_id = UUID(str(linha.acao.get("conversa_id")))
+    except ValueError:
+        return None
+    if (
+        await sessao.scalar(
+            select(Conversa.id).where(Conversa.id == conversa_id, Conversa.usuario_id == usuario_id)
+        )
+        is None
+    ):
+        return None
+    pedido_id = (await pedidos_dos_cartoes(sessao, conversa_id)).get(aprovacao_id)
+    if pedido_id is None:
+        return None
+    return await sessao.scalar(
+        select(Mensagem)
+        .where(Mensagem.id == pedido_id, Mensagem.conversa_id == conversa_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+async def _fechar_cartao_do_pedido_parado(
+    sessao: AsyncSession, redis: Redis, usuario_id: UUID, aprovacao: Aprovacao, pedido: Mensagem
+) -> None:
+    """O pedido já foi parado: o cartão expira como no Parar e a decisão é recusada (409)."""
+    aprovacao.status = StatusAprovacao.EXPIRADA
+    aprovacao.decidida_em = datetime.now(UTC)
+    aprovacao_id, agente_id, grupo_id = aprovacao.id, aprovacao.agente_id, aprovacao.grupo_id
+    conversa_id = pedido.conversa_id
+    await sessao.commit()
+    await publicar_evento(
+        redis,
+        AprovacaoResolvida(aprovacao_id=aprovacao_id, status=StatusAprovacao.EXPIRADA),
+        conversa_id,
+        usuario_id,
+    )
+    await publicar_estado_atencao(redis, sessao, usuario_id, agente_id=agente_id, grupo_id=grupo_id)
+    raise HTTPException(status.HTTP_409_CONFLICT, PEDIDO_PARADO)
 
 
 async def _conferir_quem_decide(redis: Redis, usuario_id: UUID) -> None:
@@ -67,16 +131,21 @@ async def decidir_aprovacao(
     ``revisor/decisoes.py``; fora dela, 422 e o cartão segue pendente. Enquanto um bot desta
     conta controla o PC do usuário, nenhuma sessão decide: primeiro pause ou pare o controle.
     """
+    # Pedido antes do cartão, na ordem do Parar; os dois relidos depois de travados.
+    pedido = await _travar_pedido_do_cartao(sessao, usuario_id, aprovacao_id)
     aprovacao = await sessao.scalar(
         select(Aprovacao)
         .where(Aprovacao.id == aprovacao_id, Aprovacao.usuario_id == usuario_id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if aprovacao is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Aprovação não encontrada.")
     agora = datetime.now(UTC)
     if aprovacao.status != StatusAprovacao.PENDENTE or aprovacao.expira_em <= agora:
         raise HTTPException(status.HTTP_409_CONFLICT, "Este pedido não está mais pendente.")
+    if pedido is not None and (not pedido.visivel or pedido.estado == "interrompida"):
+        await _fechar_cartao_do_pedido_parado(sessao, redis, usuario_id, aprovacao, pedido)
 
     await _conferir_quem_decide(redis, usuario_id)
     # Regra única (``revisor/decisoes.py``): instruções, envio externo, domínio novo, retomar o
