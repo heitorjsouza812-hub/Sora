@@ -726,7 +726,7 @@ async def _pedir_parada(conversa_id, usuario_id, sessao, redis):
     do pedido, depois os cartões. Quem decide um cartão deste pedido espera o Parar terminar (e
     recebe 409) ou termina antes (e o worker, que relê o pedido com a mesma trava antes de
     retomar, não executa nada). Pedido ``interrompida``, cadeias canceladas e cartões expirados
-    saem na mesma transação.
+    saem na mesma transação; o sinal do Redis para o turno em andamento sai depois do commit.
     """
     from app.agentes.middleware.conversa import chave_parar
     from app.orquestrador.cadeia import chave_de_cancelamento
@@ -746,7 +746,6 @@ async def _pedir_parada(conversa_id, usuario_id, sessao, redis):
         .limit(1)
         .with_for_update()
     )
-    await redis.incr(chave_parar(conversa_id))
     if pedido is not None:
         pedido.estado = "interrompida"
     cadeias = (
@@ -783,6 +782,9 @@ async def _pedir_parada(conversa_id, usuario_id, sessao, redis):
             pergunta.respondida_em = datetime.now(UTC)
             pergunta.resposta = "parar"
     await sessao.commit()
+    # Sinal só depois do commit: o turno em andamento lê a base do sinal e logo depois o pedido
+    # (``MiddlewareConversa._vigiar``). Ou ele vê o sinal mudar, ou já lê ``interrompida``.
+    await redis.incr(chave_parar(conversa_id))
     for cartao in cartoes:
         await publicar_evento(
             redis,
