@@ -1,7 +1,8 @@
 """Habilidades: receitas reutilizáveis no formato SKILL.md (o mesmo das Agent Skills da
 Anthropic), compartilhadas entre os agentes do usuário. Tabela ``habilidades`` (migração 0004).
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``core/src/agent-skill.ts``
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``core/src/agent-skill.ts``
 (``parseSkillMd``, ``buildSkillMd``, ``formatSkillsCatalogInstruction``,
 ``extractForcedSkillName``, ``extractRoutineSkillMentions``), ``core/src/teach-playbook.ts``
 (o formato de playbook) e ``adapters/src/skill-tools.ts``.

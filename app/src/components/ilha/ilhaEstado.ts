@@ -17,7 +17,7 @@ export interface IlhaPrefs {
   visivel: boolean;
   /** sons curtos (abrir, bot concluiu, pedido novo) */
   som: boolean;
-  /** como no Coucou: sem nada rodando, a ilha se recolhe e só "espia" ao passar o mouse no topo */
+  /** como na referência: sem nada rodando, a ilha se recolhe e só "espia" ao passar o mouse no topo */
   esconderOciosa: boolean;
   /** quais bonecos mostrar: todos, só os que estão trabalhando, ou só os que precisam de você */
   filtro: FiltroBots;

@@ -29,7 +29,7 @@ NomeJob = Literal[
     "executar_tarefa_canal",
     "retomar_tarefa_canal",
     "expirar_aprovacao",
-    # adaptados do Rakazo (docs/referencias/rakazo.md)
+    # peças portadas (docs/referencias/pecas-portadas.md)
     "executar_rotina",
     "compactar_historico",
     "responder_canal",

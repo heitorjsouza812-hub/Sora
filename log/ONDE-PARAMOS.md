@@ -54,9 +54,9 @@ em `log/2026-11-20.md`. **Próximo:** no servidor, migrações 0017 a 0019 e
 `EMAIL_PROVEDOR`; chaves do atualizador (`app/docs/atualizacao-desktop.md`).
 
 
-## Comparativo OpenBot × Sora (2026-11-20)
+## Comparativo com o projeto de referência (2026-11-20)
 
-Análise do OpenBot 0.75.0 contra a `main`: `docs/referencias/openbot-comparativo.md` (lista por
+Análise do projeto de referência (versão 0.75.0) contra a `main`: `docs/referencias/pecas-de-equipe-comparativo.md` (lista por
 área, o que não trazer, três ondas). Achados de base: sem recuperação de senha e sem e-mail, sem
 exportar dados (LGPD), desktop sem atualização automática. Nenhum código alterado. **Próximo:**
 Heitor escolher os itens (sugestão: Onda 1 + webhooks nas rotinas + notificação no celular).
@@ -114,7 +114,7 @@ Preferências de Sora/bot/grupo persistem o modelo, raciocínio e permissão; mo
 - **Teste com modelo real (Groq, 2026-11-02, ao vivo no Chrome):** equipe pesquisa → redação → verificação, navegador por árvore (abrir, procurar, 2 cliques, captura, entrega aprovada pelo verificador), cartões de aprovação e pergunta, pendência, memória, rotina "Rodar agora", canal de equipe com delegação e recuperação depois de reiniciar o worker. Achou 12 defeitos que o modelo falso escondia (limite por minuto do provedor, pedido grande demais, conteúdo entre etapas, catálogo do navegador, limite de chamadas, espera falsa após ação, leitura antes do load, laço da rotina, esquema estrito do líder, verificador sem os passos, letras engolidas, ordem das mensagens), todos corrigidos e retestados; depois a varredura tirou do app o conteúdo de demonstração que ainda parecia real.
 - Verde no Aferidor (conferência final, HEAD `a2d78b8`): backend unitários 1097/0, ruff limpo, `test_navegador_worker` 11/11, `test_ancora_pecas` 14/14 (antes: `test_equipe_tear` 13, `test_relogio_rotinas` 6, `fase_b_pronto` 2, `fase_b_robustez` 26); app build, oxlint, npm test 184, `qa/e2e.mjs`, `qa/ilha.mjs`, `qa/digitacao.mjs`, `qa/etapa4.mjs` com Chromium real e `test:visual` (baseline "projeto pronto" atualizada pela mudança do card de links).
 - Ficou de fora: transcrição de voz com chave real (precisa da fala do usuário); o grupo decide a tela Plugins (marca plugins como conectados), o botão "Aprovar e publicar" e as ferramentas do agente no `AgenteSaida`.
-- **Próximo (pedido do Heitor):** (1) a Ilha da Sora só aparece quando o usuário está fora do app (desktop, sobre outras janelas); dentro do app não aparece nem abre sozinha com cartões; (2) refazer a interface, hoje confusa, no estilo OpenBot/Grok (só referência de experiência; OpenBot é PolyForm Noncommercial). Depois: domínio real da API no CSP do Tauri e instalador assinado. Plugins continuam congelados.
+- **Próximo (pedido do Heitor):** (1) a Ilha da Sora só aparece quando o usuário está fora do app (desktop, sobre outras janelas); dentro do app não aparece nem abre sozinha com cartões; (2) refazer a interface, hoje confusa, no estilo de apps do mesmo nicho (só referência de experiência; licenças não comerciais ou proprietárias). Depois: domínio real da API no CSP do Tauri e instalador assinado. Plugins continuam congelados.
 
 ## Etapa 3 — motor de ponta a ponta (concluída em 2026-11-02)
 
@@ -122,20 +122,20 @@ Preferências de Sora/bot/grupo persistem o modelo, raciocínio e permissão; mo
 - Verde: backend 1130 passed / 2 skipped com integração, ruff, build, oxlint, npm test 130, e2e e ilha.
 - Seguiu para a etapa 4 (acima).
 
-_Atualizado em 2026-11-01 — **navegador por árvore adaptado do agent-desktop** (refs conferidas, ações com verificação, esperas, lote) e, no mesmo dia, **peças inspiradas no OpenBot escritas do zero no backend** (contexto, filas, correio, canais de equipe, navegador persistente; migração 0005). Antes, 2026-10-17: **etapa 1 do backend (conexão das APIs) concluída** e **peças do Rakazo portadas** (fases 1, 2 e 3), as duas juntadas no mesmo `main`; **etapa 2 (app ligado ao backend, login real, chaves fora do navegador) concluída**. Antes, 2026-10-15: revisão de segurança concluída e validada; APP-003 e hover da ilha corrigidos no Tauri real._
+_Atualizado em 2026-11-01 — **navegador por árvore adaptado de código de terceiros sob Apache-2.0** (refs conferidas, ações com verificação, esperas, lote) e, no mesmo dia, **peças de equipe inspiradas num projeto de referência, escritas do zero no backend** (contexto, filas, correio, canais de equipe, navegador persistente; migração 0005). Antes, 2026-10-17: **etapa 1 do backend (conexão das APIs) concluída** e **peças portadas** (fases 1, 2 e 3), as duas juntadas no mesmo `main`; **etapa 2 (app ligado ao backend, login real, chaves fora do navegador) concluída**. Antes, 2026-10-15: revisão de segurança concluída e validada; APP-003 e hover da ilha corrigidos no Tauri real._
 
-## Navegador por árvore — agent-desktop (2026-11-01)
+## Navegador por árvore (2026-11-01)
 
-- agent-desktop (Vercel Labs) é **Apache 2.0**; trouxemos o modelo (observar → agir numa ref → conferir) para o Chromium da Sora, escrito em Python + JS, sem cópia literal. Mapa e licença: [`docs/referencias/agent-desktop.md`](../docs/referencias/agent-desktop.md). Diário: `log/2026-11-01.md`.
+- O projeto de referência é **Apache 2.0**; trouxemos o modelo (observar → agir numa ref → conferir) para o Chromium da Sora, escrito em Python + JS, sem cópia literal. Mapa e licença: [`docs/referencias/navegador-por-arvore.md`](../docs/referencias/navegador-por-arvore.md). Diário: `log/2026-11-01.md`.
 - Novo: `backend/app/navegador/arvore/` e as ferramentas `navegador_observar|procurar|elemento|esperar|acao|tecla|lote`; prompt `navegador_arvore.v1`.
 - Verde: ruff, format, pytest **969 passed** (32 novos em `test_navegador_arvore.py`, com Chromium real).
 - Ligado ao worker na etapa 4; estado atual no topo deste arquivo.
 
-## Peças inspiradas no OpenBot (2026-11-01)
+## Peças de equipe (2026-11-01)
 
-- OpenBot é **PolyForm Noncommercial**: nada foi copiado; tudo foi reescrito em Python a partir da documentação de arquitetura deles. Mapa, licença e o que ficou de fora: [`docs/referencias/openbot.md`](../docs/referencias/openbot.md). Diário: `log/2026-11-01.md`.
+- O projeto de referência tem **licença não comercial**: nada foi copiado; tudo foi reescrito em Python a partir da documentação de arquitetura deles. Mapa, licença e o que ficou de fora: [`docs/referencias/pecas-de-equipe.md`](../docs/referencias/pecas-de-equipe.md). Diário: `log/2026-11-01.md`.
 - Novo no backend: `app/contexto` (medidor + compactar antes do turno), `app/filas` (FIFO por agente com pausa, pistas paralelas, edição, recuperação após queda), `app/correio` (respostas, reações, arquivos e imagens entre agentes com cópia e hash), `app/canais_equipe` (canal com líder, responsável por tarefa, delegação, Parar/Retomar/Reatribuir/Cancelar/Arquivar/Restaurar), `app/navegador/{perfis,abas,persistente}` (perfis com login cifrado, abas que sobrevivem ao turno, "assumir aba", captura e console). Migração `0005`, rotas em `app/api/equipe.py`, eventos em `app/eventos/equipe.py`.
-- Verde: ruff, format, pytest **937 passed** (`tests/unitarios/test_pecas_openbot.py`).
+- Verde: ruff, format, pytest **937 passed** (`tests/unitarios/test_pecas_de_equipe.py`).
 - Revisão no mesmo dia: 3 bugs de canais (filha que falha trava a mãe, resultado perdido, pingue-pongue em transferir) e 3 menores corrigidos. **Decidir:** política do navegador com perfil logado (`log/2026-11-01.md`).
 - Ligado ao worker na etapa 4; estado atual no topo deste arquivo.
 
@@ -146,17 +146,17 @@ _Atualizado em 2026-11-01 — **navegador por árvore adaptado do agent-desktop*
 - **Desktop:** renovação no Credential Manager (`cofre_ler/gravar/apagar`, só a janela `main`), CSP com a API. Antes do instalador final: trocar `https://api.seu-dominio.com.br` no `tauri.conf.json` pela origem real.
 - **Dev:** `uv run python -m app.cli convite criar`, passo a passo em `backend/README.md`, `infra/docker-compose.dev.yml`; QA entra sozinho (`qa/entrar.mjs`).
 - **Validado pelo Lince** (`app/qa/lince-rodada{1,3}.md`, `lince-rodada2-tauri.md`): fluxo real 1440 e 390 px, e2e, ilha, Tauri real; app build/oxlint/119 testes; backend ruff/912 testes.
-- **Próximo:** worker de ponta a ponta (modo Cadeia, especialistas, SSE no chat — o chat ainda é simulado), ligar as peças do Rakazo no worker.
+- **Próximo:** worker de ponta a ponta (modo Cadeia, especialistas, SSE no chat — o chat ainda é simulado), ligar as peças portadas no worker.
 ## Etapa 1 — conexão das APIs (2026-10-15 a 17)
 
 - Rotas `/v1/provedores` (testa a chave antes de salvar, cifra com AAD = id do provedor, duplicado 409, limite de 10 provedores e 10 testes/h), `/v1/modelos`, `/v1/preferencias`; `tem_provedor` exige provedor validado; dependência `exigir_provedor_validado` (412); ponte banco→seletor em `app/seletor/repositorio.py`. Especificação: `log/etapa1-conexao-apis.md`.
 - Validado em 2026-10-17 com Docker: ruff limpo, pytest **835 passed / 2 skipped** (commit `76efd9b`).
 - **Próximo:** etapa 2 — ligar o app (login, Configurações → Modelos de IA no backend, chaves fora do `localStorage`, APP-001). Especificação: `log/etapa2-app-provedores.md`.
 
-## Peças do Rakazo (2026-10-17)
+## Peças portadas (2026-10-17)
 
-- Mapa completo, licença (Apache 2.0) e o que ficou de fora: [`docs/referencias/rakazo.md`](../docs/referencias/rakazo.md). Diário: `log/2026-10-17.md`.
-- Novo no backend: saltos entre agentes, catálogo preguiçoso de ferramentas, política de aprovação + juiz do revisor, compactação e busca no histórico, memória, agenda/rotinas, pendências, habilidades SKILL.md, conectores MCP, Telegram, voz, navegador por texto, `executar_comando` (Docker), gráficos e busca DuckDuckGo (só dev). Migração `0004_pecas_do_rakazo`.
+- Mapa completo, licença (Apache 2.0) e o que ficou de fora: [`docs/referencias/pecas-portadas.md`](../docs/referencias/pecas-portadas.md). Diário: `log/2026-10-17.md`.
+- Novo no backend: saltos entre agentes, catálogo preguiçoso de ferramentas, política de aprovação + juiz do revisor, compactação e busca no histórico, memória, agenda/rotinas, pendências, habilidades SKILL.md, conectores MCP, Telegram, voz, navegador por texto, `executar_comando` (Docker), gráficos e busca DuckDuckGo (só dev). Migração `0004_pecas_portadas`.
 - Verde: ruff, format e pytest (testes novos em `backend/tests/unitarios/test_rakazo_fase{1,2,3}.py`).
 - Próximo: ligar essas peças no worker (ainda esqueleto), escolher o `Vetorizador` da memória, sandboxes num host separado antes de produção e rodar `tests/integracao` com Docker.
 

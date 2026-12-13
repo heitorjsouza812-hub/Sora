@@ -1,3 +1,17 @@
+# Avisos de licença de terceiros
+
+Partes do código da Sora foram adaptadas de dois projetos de código aberto sob a Apache License 2.0. Cada arquivo adaptado avisa isso no topo e aponta para cá; este arquivo é o único lugar do repositório com a atribuição que a licença exige.
+
+## Atribuição
+
+- **Rakazo**: https://github.com/elie222/rakazo (Apache License 2.0). Aviso de direitos autorais do projeto: "Copyright 2026 Rakazo contributors".
+- **agent-desktop**: https://github.com/vercel-labs/agent-desktop (Apache License 2.0).
+
+O código adaptado foi reescrito e modificado para a Sora (Python, nomes em PT-BR, integração com os módulos do backend). As mudanças estão descritas em [pecas-portadas.md](pecas-portadas.md) e [navegador-por-arvore.md](navegador-por-arvore.md).
+
+## Texto da Apache License 2.0
+
+```text
 Apache License
 Version 2.0, January 2004
 http://www.apache.org/licenses/
@@ -162,17 +176,4 @@ liability incurred by, or claims asserted against, such Contributor by
 reason of your accepting any such warranty or additional liability.
 
 END OF TERMS AND CONDITIONS
-
-Copyright 2026 Rakazo contributors
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
+```

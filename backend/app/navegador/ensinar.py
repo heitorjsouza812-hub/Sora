@@ -1,4 +1,4 @@
-"""Ensinar uma tarefa (Onda 3, item 14; ideia vista no OpenBot, escrita do zero).
+"""Ensinar uma tarefa (Onda 3, item 14; ideia vista num projeto de referência, escrita do zero).
 
 Com a aba do bot **assumida**, o usuário toca em "Ensinar" e faz a tarefa como sempre faz
 (clicar, digitar, Enter). Enquanto a marca ``navegador:ensinando:<aba>`` existe, o worker que

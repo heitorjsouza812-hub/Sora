@@ -1,10 +1,11 @@
 """Ferramenta ``executar_comando`` (especificação §4, fase 3): roda um comando num computador
 isolado e descartável.
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``docker-sandbox.ts``,
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``docker-sandbox.ts``,
 ``sandbox-command-environment.ts``, ``shell-command-stream.ts`` e ``sandbox-faults.ts``.
 
-Diferença de propósito: no Rakazo cada bot tem um computador persistente com desktop
+Diferença de propósito: na origem cada bot tem um computador persistente com desktop
 gráfico; aqui cada comando sobe um contêiner novo e jogado fora no fim (``--rm``), sem rede
 por padrão, sem os arquivos do usuário, com memória, CPU, processos e tempo limitados. Isso
 cobre análise de dados e conversão de arquivos sem manter máquinas ligadas. A ferramenta passa

@@ -1,4 +1,5 @@
-"""Peças inspiradas no OpenBot e escritas pela Sora (docs/referencias/openbot.md).
+"""Peças de equipe, inspiradas num projeto de referência e escritas pela Sora
+(docs/referencias/pecas-de-equipe.md).
 
 - ``agentes.fila_pausada``, ``agentes.limite_tarefas``: fila FIFO por agente (``app/filas``);
 - ``agentes.perfil_navegador``, ``agentes.perfil_navegador_id``: perfil do navegador;

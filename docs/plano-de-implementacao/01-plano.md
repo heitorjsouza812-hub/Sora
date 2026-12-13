@@ -275,7 +275,7 @@ A Sora nunca clica sozinha: ela delega o navegador e a tela a subagentes rápido
 - **Passagem segura:** em login, 2FA, captcha ou pagamento, o agente pausa e o usuário assume a tela. O agente nunca vê a senha.
 - **Detector de bloqueio:** reconhece páginas de captcha e de verificação anti-robô, para de tentar e chama o usuário.
 - **Ensinar mostrando:** o usuário grava a tela fazendo a tarefa (até 10 minutos) e a Sora transforma a gravação num rascunho de skill.
-- **PC do usuário pelo app de desktop:** o app Tauri já instalado no PC é o caminho para a Sora rodar comandos e ler arquivos locais, sempre com aprovação a cada comando. É também por ele que a Ilha pode mostrar agentes externos que rodam no PC (Claude Code, Codex, Hermes), como faz o Coucou.
+- **PC do usuário pelo app de desktop:** o app Tauri já instalado no PC é o caminho para a Sora rodar comandos e ler arquivos locais, sempre com aprovação a cada comando. É também por ele que a Ilha pode mostrar agentes externos que rodam no PC (Claude Code, Codex, Hermes), como faz a referência da ilha flutuante.
 
 ## Peças de engenharia
 

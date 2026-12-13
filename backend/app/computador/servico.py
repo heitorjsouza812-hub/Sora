@@ -1,10 +1,10 @@
 """Serviço do computador do bot: o ciclo observar → agir → conferir, a área de arquivos, a tela
 ao vivo (evento + última captura no Redis) e as regras de uso.
 
-Ideia do agent-desktop (github.com/vercel-labs/agent-desktop, Apache-2.0), já trazida para o
-navegador por árvore (``docs/referencias/agent-desktop.md``): refs qualificadas pela leitura
-(``@cN:jM``), ref velha recusada, conferência depois de agir. Nada copiado; aqui o alvo é uma
-tela inteira (janelas e pixels), não o DOM.
+Ideia de um projeto de referência sob Apache-2.0, já trazida para o navegador por árvore
+(``docs/referencias/navegador-por-arvore.md``): refs qualificadas pela leitura (``@cN:jM``), ref
+velha recusada, conferência depois de agir. Nada copiado; aqui o alvo é uma tela inteira
+(janelas e pixels), não o DOM.
 
 Regras (``docs/computador-por-bot.md``):
 

@@ -1,7 +1,7 @@
 """Perfis do navegador persistente: onde ficam os logins e cookies que cada agente usa.
 
-Ideia vista no OpenBot (github.com/nightly-labs/openbot, PolyForm Noncommercial). **Nenhum código
-foi copiado**; esta é uma implementação própria da Sora — veja ``docs/referencias/openbot.md``.
+Ideia vista num projeto de referência (licença não comercial). **Nenhum código foi copiado**;
+esta é uma implementação própria da Sora — veja ``docs/referencias/pecas-de-equipe.md``.
 
 Cada agente usa um destes:
 

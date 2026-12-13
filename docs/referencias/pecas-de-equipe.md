@@ -1,22 +1,22 @@
-# OpenBot → Sora
+# Peças de equipe → Sora
 
-O [OpenBot](https://github.com/nightly-labs/openbot) é um app de desktop (Electron + SolidJS, backend em TypeScript) que coordena vários agentes de IA. Em 2026-11-01 a equipe olhou o projeto para trazer à Sora o que fazia sentido: monitor de contexto, filas, mensagens entre agentes, canais compartilhados e navegador persistente.
+O projeto de referência destas peças é um app de desktop (Electron + SolidJS, backend em TypeScript) que coordena vários agentes de IA. Em 2026-11-01 a equipe olhou o projeto para trazer à Sora o que fazia sentido: monitor de contexto, filas, mensagens entre agentes, canais compartilhados e navegador persistente.
 
 ## Licença: por que nada foi copiado
 
-O OpenBot usa a **PolyForm Noncommercial 1.0.0**. Ela só permite uso **sem fins comerciais**; uso comercial exige comprar uma licença (licenses@openbot.run). A Sora quer ser produto comercial, então:
+O projeto de referência usa a **PolyForm Noncommercial 1.0.0** (licença não comercial). Ela só permite uso **sem fins comerciais**; uso comercial exige comprar uma licença. A Sora quer ser produto comercial, então:
 
-- **nenhuma linha de código, texto de prompt ou arquivo do OpenBot entrou no repositório**;
+- **nenhuma linha de código, texto de prompt ou arquivo do projeto de referência entrou no repositório**;
 - olhamos só a documentação de arquitetura deles (`docs/architecture/*.md`, `README.md`) para entender **o que** cada recurso faz. Ideias, conceitos e comportamentos não são protegidos por direito autoral; o texto e o código, sim;
 - cada peça foi escrita do zero em Python, no estilo da Sora (nomes em PT-BR, armazém plugável + versão em memória para testes), com regras e números escolhidos por nós;
-- conferido em 2026-11-01: nenhum trecho de 60 caracteres dos arquivos novos aparece nos fontes `.ts`/`.md` do OpenBot (só nomes padrão de tipos MIME).
+- conferido em 2026-11-01: nenhum trecho de 60 caracteres dos arquivos novos aparece nos fontes `.ts`/`.md` do projeto de referência (só nomes padrão de tipos MIME).
 
-Isso é diferente do [Rakazo](rakazo.md), que é Apache 2.0 e permite adaptar código com aviso.
+Isso é diferente das [peças portadas](pecas-portadas.md), que vêm de código Apache 2.0, que permite adaptar código com aviso.
 
-> **Comparativo atualizado (2026-11-20, OpenBot 0.75.0):** tudo o que o OpenBot tem hoje e a Sora
-> não tem, com prioridade e esforço, está em [openbot-comparativo.md](openbot-comparativo.md).
+> **Comparativo atualizado (2026-11-20, versão 0.75.0 da referência):** tudo o que o projeto de referência tem hoje e a Sora
+> não tem, com prioridade e esforço, está em [pecas-de-equipe-comparativo.md](pecas-de-equipe-comparativo.md).
 
-> Se um dia a equipe quiser usar código do OpenBot de verdade, precisa da licença comercial antes.
+> Se um dia a equipe quiser usar código do projeto de referência de verdade, precisa da licença comercial antes.
 
 ## Estado na etapa 4 (passo 6)
 
@@ -24,7 +24,7 @@ As peças abaixo deixaram de ser só fundação. No ramo `etapa4-pecas`, fila, c
 
 ## O que entrou na Sora
 
-| Peça na Sora | Ideia vista no OpenBot | O que faz na Sora |
+| Peça na Sora | Ideia vista na referência | O que faz na Sora |
 |---|---|---|
 | `app/contexto/` | Medidor de contexto por agente e compactação antes de a janela encher | Mede o uso (do provedor ou estimado por caracteres), níveis ok/atenção/compactar/cheio (70/80/95%), decide compactar **antes** do turno, calcula quantas mensagens resumir para cair a 50% (as 8 últimas ficam inteiras) e liga na compactação que já existia (`app/memoria/compactacao.py`). "Compactar agora" é recusado com turno rodando, mensagem na fila ou outra compactação em andamento. |
 | `app/filas/` | Fila FIFO por agente com pausa, retomada, cancelamento e recuperação após queda | Pistas (chat principal + tarefas paralelas, limite 2, máx. 8), FIFO dentro da pista, pausar/retomar, cancelar o que não começou, mover, editar com trava por tela, chave de idempotência, cancelar pedidos de um remetente. Depois de queda: `iniciando` volta para a fila e `rodando` vira `interrompido` (o usuário decide repetir). |
@@ -38,7 +38,7 @@ As peças abaixo deixaram de ser só fundação. No ramo `etapa4-pecas`, fila, c
 
 `reagir`, `canal_historico`, `canal_delegar`, `canal_transferir`, `canal_resultado`, `navegador_abas`, `navegador_fechar_aba`, `navegador_capturar`, `navegador_console` e `navegador_pedir_ajuda` estão no catálogo ativo do worker. As ferramentas de canal rodam em tarefas persistidas; as de navegador usam o perfil do agente e recusam uma aba assumida pelo usuário. Ações que podem mudar o mundo passam pelo revisor; leitura continua livre.
 
-### Banco: migração `0005_pecas_inspiradas_no_openbot`
+### Banco: migração `0005_pecas_de_equipe`
 
 Colunas novas em `agentes` (`fila_pausada`, `limite_tarefas`, `perfil_navegador`, `perfil_navegador_id`); tabelas `fila_mensagens`, `reacoes`, `transferencias_arquivo`, `canais_equipe`, `membros_canal`, `mensagens_canal`, `tarefas_canal`, `perfis_navegador`, `estados_navegador` (cifrado) e `abas_navegador`. A restrição única de `reacoes` usa `NULLS NOT DISTINCT` (PostgreSQL 15+).
 

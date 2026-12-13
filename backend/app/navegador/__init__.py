@@ -1,11 +1,12 @@
 """Navegador por texto (fase 3, ferramentas ``navegador_*``): o agente navega e lê a página
 como texto e uma lista de elementos clicáveis, sem screenshot e sem desktop.
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``page-browser-session.ts``
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``page-browser-session.ts``
 (seletor de elementos interativos, papel e nome acessível, senha mascarada, ref inválida
-recusada) e ``browser-tools.ts``. O Rakazo prefere este modo e só cai para o desktop
+recusada) e ``browser-tools.ts``. A origem prefere este modo e só cai para o desktop
 gráfico quando ele não basta; a Sora fica só com este modo (veja
-``docs/referencias/rakazo.md``, "O que ficou de fora").
+``docs/referencias/pecas-portadas.md``, "O que ficou de fora").
 
 O Playwright é opcional (``uv sync --group navegador`` e ``playwright install chromium``).
 Toda navegação e todo pedido da página passam pela proteção SSRF do ``ler_pagina``.

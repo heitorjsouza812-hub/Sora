@@ -1,14 +1,16 @@
 """Ferramenta ``enviar_para_agente`` (especificação §4, fase 2): manda uma atualização,
 pergunta ou resultado para outro agente do usuário.
 
-Descrição e regras adaptadas do Rakazo (github.com/elie222/rakazo, Apache-2.0):
+Descrição e regras adaptadas de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md):
 ``message_bot`` em ``adapters/src/builtin-tools.ts`` e ``core/src/bot-messages.ts``.
 
 A entrega é assíncrona e não encerra o turno. Cada envio carrega o salto da corrente
 (``app/orquestrador/saltos.py``): mensagem do usuário zera; passou de 6 trocas seguidas entre
 agentes, a entrega é recusada.
 
-Extensão própria da Sora (2026-11-01, ideia vista no OpenBot; ver ``docs/referencias/openbot.md``):
+Extensão própria da Sora (2026-11-01, ideia vista num projeto de referência; ver
+``docs/referencias/pecas-de-equipe.md``):
 a mensagem pode **responder** a outra (``responde_a``), levar **anexos** (imagens e arquivos,
 conferidos em ``app/correio/transferencias.py``) e dizer se **espera resposta**. Sem esses
 campos o comportamento é o de antes.

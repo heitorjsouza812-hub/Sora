@@ -1,4 +1,4 @@
-"""Rotas das peças do Rakazo para Configurações e para o chat (Âncora, etapa 4): memória,
+"""Rotas das peças portadas para Configurações e para o chat (Âncora, etapa 4): memória,
 pendências e o medidor de contexto. Contrato em ``.maestri/contrato-etapa4.md``.
 
 Tudo é do dono: registro de outro usuário responde 404 como se não existisse. Apagar uma

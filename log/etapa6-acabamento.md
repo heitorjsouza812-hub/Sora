@@ -1,8 +1,8 @@
-# Etapa 6: acabamento até o nível do Grok Bot (e além)
+# Etapa 6: acabamento até o nível da referência de mercado (e além)
 
-Pedido do Heitor em 2026-11-14: terminar a Sora com todas as funcionalidades, "igual ou melhor que o Grok Bot", usando quantos agentes forem necessários. Continua no ramo `etapa5-interface`, worktree `C:\dev\sora-e5` (base `cad9457`). Referência de experiência só: nada de texto, código, ícone ou marca da xAI.
+Pedido do Heitor em 2026-11-14: terminar a Sora com todas as funcionalidades, "igual ou melhor que a referência de mercado", usando quantos agentes forem necessários. Continua no ramo `etapa5-interface`, worktree `C:\dev\sora-e5` (base `cad9457`). Referência de experiência só: nada de texto, código, ícone ou marca de terceiros.
 
-Análise completa da Lupa (Claude Fable): `.maestri/relatorios/lupa-grok.md` (pasta ignorada pelo git). A lista abaixo é a cópia de trabalho.
+Análise completa da Lupa (Claude Fable): o relatório de comparação visual na pasta `.maestri/relatorios/` (ignorada pelo git). A lista abaixo é a cópia de trabalho.
 
 ## Lista (Lupa, 2026-11-14)
 
@@ -16,7 +16,7 @@ Análise completa da Lupa (Claude Fable): `.maestri/relatorios/lupa-grok.md` (pa
 7. Central "Precisa de você" na barra lateral + cartão único (Permitir uma vez · Sempre permitir · Recusar). *app*
 8. Imagens do test:visual atuais e com telas cheias. *app (validador, no fim)*
 
-**P1 — alcança o Grok na conversa**
+**P1 — alcança a referência de mercado na conversa**
 9. Fontes citadas na resposta (chips numerados, persistem). *ambos*
 10. Imagem e arquivo dentro da resposta; visão de imagem anexada. *ambos*
 11. Editar pergunta, refazer resposta, avaliação 👍/👎 guardada. *ambos*

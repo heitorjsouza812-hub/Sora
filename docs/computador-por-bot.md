@@ -71,7 +71,7 @@ Um alvo implementa:
 
 ### Ciclo observar → agir → conferir (`app/computador/servico.py`)
 
-Ideia do agent-desktop (Apache 2.0, já trazida para o navegador por árvore; `docs/referencias/agent-desktop.md`), reescrita para tela inteira:
+Ideia adaptada de código de terceiros sob Apache-2.0 (avisos em docs/referencias/AVISOS-DE-LICENCA.md), já trazida para o navegador por árvore (`docs/referencias/navegador-por-arvore.md`) e reescrita para tela inteira:
 
 1. **Observar** guarda a leitura `@cN` e dá a cada janela uma ref `@cN:jM`.
 2. **Agir** exige uma leitura deste worker; confere **todas** as ações antes da primeira (ref velha, ref que não existe, ponto fora da tela, tecla fora da lista, texto que parece senha) e só então executa, parando na primeira que falhar e dizendo quantas já foram feitas.

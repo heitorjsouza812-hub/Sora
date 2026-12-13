@@ -1,7 +1,8 @@
 """Memória explícita dos agentes (fase 2): ``lembrar``, ``buscar_memoria`` e
 ``esquecer_memoria`` sobre a tabela ``memorias``.
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``packages/memory`` (armazém com
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``packages/memory`` (armazém com
 revisões e exportação), ``adapters/src/memory-tools.ts`` (``remember``, ``save_memory``,
 ``recall_memory``, ``forget_memory``) e ``memory-context.ts`` (no máximo 5 memórias injetadas,
 cercadas como dado).

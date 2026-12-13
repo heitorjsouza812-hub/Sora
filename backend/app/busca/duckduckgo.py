@@ -1,7 +1,8 @@
 """Provedor DuckDuckGo HTML: busca sem chave nenhuma.
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``adapters/src/keyless-http-web.ts``
-(``parseDuckDuckGoResults``, ``unwrapDuckDuckGoUrl``). No Rakazo é o padrão, para o núcleo
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``adapters/src/keyless-http-web.ts``
+(``parseDuckDuckGoResults``, ``unwrapDuckDuckGoUrl``). Na origem é o padrão, para o núcleo
 rodar sem fornecedor pago. Na Sora ele entra como opção de **desenvolvimento** (igual ao
 SearXNG): a página HTML do DuckDuckGo não é uma API e limita quem faz muitas buscas, então
 produção continua com Tavily ou Brave (especificação §8.1).

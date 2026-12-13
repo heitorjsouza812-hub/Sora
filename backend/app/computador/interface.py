@@ -6,10 +6,10 @@ Um bot usa um computador por um dos alvos:
 - ``pc_usuario``: o PC do próprio usuário, pelo app de desktop (C3). Por enquanto só a
   interface e um stub que recusa (``pc_usuario.py``).
 
-O ciclo é o mesmo do navegador por árvore (``docs/referencias/agent-desktop.md``): **observar**
-(captura PNG + janelas e, quando o alvo tiver, árvore de acessibilidade) → **agir** (clicar,
-digitar, tecla, rolar, arrastar) → **conferir** (nova observação e comparação com a anterior).
-Quem conversa com o modelo é ``servico.py``; os alvos só sabem executar.
+O ciclo é o mesmo do navegador por árvore (``docs/referencias/navegador-por-arvore.md``):
+**observar** (captura PNG + janelas e, quando o alvo tiver, árvore de acessibilidade) → **agir**
+(clicar, digitar, tecla, rolar, arrastar) → **conferir** (nova observação e comparação com a
+anterior). Quem conversa com o modelo é ``servico.py``; os alvos só sabem executar.
 """
 
 from __future__ import annotations

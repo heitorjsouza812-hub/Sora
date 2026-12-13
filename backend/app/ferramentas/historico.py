@@ -1,12 +1,13 @@
 """Ferramentas ``buscar_historico`` e ``ler_historico``: o agente consulta a conversa antiga
 em vez de receber o histórico inteiro em toda chamada.
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``db/src/history-retrieval.ts``
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``db/src/history-retrieval.ts``
 (``searchHistory``, ``readHistory``) e as descrições de ``search_history``/``read_history``
 em ``adapters/src/builtin-tools.ts``, inclusive a instrução de uso em
 ``executor.ts`` (``userTurnInstructions``).
 
-Regras que vieram das avaliações do Rakazo e valem aqui:
+Regras que vieram das avaliações do projeto de origem e valem aqui:
 
 - busca **literal**: toda palavra da consulta precisa aparecer na mesma mensagem (sem
   acento e sem caixa). Para lembrar algo parafraseado, comece por UMA palavra distintiva;

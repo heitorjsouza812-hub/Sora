@@ -1,8 +1,9 @@
 """Sessão do navegador por texto sobre o Playwright (opcional).
 
 Uma sessão por agente e etapa; Chromium sem disco persistente, sem downloads e com todo
-pedido de rede conferido pela proteção SSRF (``app/busca/ler_pagina.py``). Adaptado do
-Rakazo (github.com/elie222/rakazo, Apache-2.0): ``page-browser-session.ts``.
+pedido de rede conferido pela proteção SSRF (``app/busca/ler_pagina.py``). Adaptado de
+código de terceiros sob Apache-2.0 (avisos em docs/referencias/AVISOS-DE-LICENCA.md):
+``page-browser-session.ts``.
 """
 
 from __future__ import annotations

@@ -1,10 +1,12 @@
 """Compactação do histórico: janela recente + resumo cumulativo.
 
-Adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0): ``adapters/src/history-compaction.ts``
+Adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md): ``adapters/src/history-compaction.ts``
 (``shouldEnqueueCompaction``, ``nextCompactionBatchRange``, ``selectCompactedHistory``,
-``formatCompactedSummary``, ``formatRecalledMemory``, ``summarizeTimeoutMs``). O Rakazo mediu
-essa estratégia em 54 fluxos de avaliação (``docs/context-and-evals-tasks.md`` no repositório
-deles) com custo menor que mandar o histórico inteiro.
+``formatCompactedSummary``, ``formatRecalledMemory``, ``summarizeTimeoutMs``). O
+projeto de origem mediu essa estratégia em 54 fluxos de avaliação
+(``docs/context-and-evals-tasks.md`` no repositório deles) com custo menor que mandar o
+histórico inteiro.
 
 Como funciona:
 

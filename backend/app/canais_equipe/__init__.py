@@ -1,7 +1,7 @@
 """Canais de equipe: um chat compartilhado onde o usuário fala com vários agentes ao mesmo tempo.
 
-Ideia vista no OpenBot (github.com/nightly-labs/openbot, PolyForm Noncommercial). **Nenhum código
-foi copiado**; esta é uma implementação própria da Sora — veja ``docs/referencias/openbot.md``.
+Ideia vista num projeto de referência (licença não comercial). **Nenhum código foi copiado**;
+esta é uma implementação própria da Sora — veja ``docs/referencias/pecas-de-equipe.md``.
 (Não confundir com ``app/canais``, que liga Telegram e outros apps de mensagem.)
 
 Na Sora, um canal tem:

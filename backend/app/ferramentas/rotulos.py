@@ -5,7 +5,8 @@ O backend monta o rótulo a partir do nome e dos argumentos da ferramenta
 ("Buscando: cafeterias no bairro", "Lendo: g1.globo.com", "Gerando 3
 imagens"), sem segredos. O modelo não precisa narrar nada.
 
-``rotulo_do_passo`` foi adaptado do Rakazo (github.com/elie222/rakazo, Apache-2.0):
+``rotulo_do_passo`` foi adaptado de código de terceiros sob Apache-2.0 (avisos em
+docs/referencias/AVISOS-DE-LICENCA.md):
 ``describeToolActivity`` em ``pi-runtime.ts``.
 """
 
@@ -160,7 +161,8 @@ _ROTULOS: dict[str, Callable[[dict[str, Any]], str]] = {
     "navegador_console": lambda _: "Lendo o console da página",
     "navegador_pedir_ajuda": lambda a: f"Pedindo sua ajuda: {_detalhe(a.get('motivo'))}",
     "navegador_pedir_senha": lambda a: f"Pedindo a senha: {_detalhe(a.get('motivo'))}",
-    # navegador por árvore (docs/referencias/agent-desktop.md); o texto digitado nunca aparece
+    # navegador por árvore (docs/referencias/navegador-por-arvore.md); o texto digitado nunca
+    # aparece
     "navegador_observar": lambda a: (
         "Lendo uma parte da página" if a.get("raiz") else "Lendo a página"
     ),
