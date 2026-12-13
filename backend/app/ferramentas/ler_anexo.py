@@ -83,19 +83,37 @@ def extrair_do_anexo(conteudo: bytes, tipo: str, nome: str) -> str:
             except ValueError:
                 pass
         return texto
-    raise ErroFerramenta(f"Não sei ler arquivos do tipo {tipo or sufixo or 'desconhecido'}.")
+    # Sem o tipo nem o nome no texto: os dois vêm do usuário e o erro chega ao modelo fora da
+    # cerca quando a ferramenta roda pelo catálogo.
+    raise ErroFerramenta("Não sei ler arquivos deste tipo.")
+
+
+def _cercado(texto: str) -> str:
+    """Toda saída sai já dentro de ``<dado_externo origem="ler_anexo">``.
+
+    Pelo catálogo (``conectores_executar_ferramenta``) o resultado não passa pelo
+    ``MiddlewareCerca``, que só olha o nome da ferramenta chamada. No caminho direto o middleware
+    cerca de novo e neutraliza esta cerca de dentro: fica cercado do mesmo jeito."""
+    from app.agentes.prompts import cercar
+
+    return cercar(texto, "ler_anexo")
 
 
 async def ler_anexo(args: LerAnexo, contexto: ContextoFerramenta) -> str:
-    """Lê o anexo (texto, PDF, planilha, documento) e devolve o conteúdo."""
+    """Lê o anexo (texto, PDF, planilha, documento) e devolve o conteúdo, cercado como dado
+    externo. Nome e tipo vão limpos (uma linha, sem invisíveis) e nunca entram nos erros."""
+    from app.agentes.visao import nome_seguro, tipo_seguro
+
     async with abrir_sessao() as sessao:
         anexo = await sessao.scalar(
             select(Anexo).where(Anexo.id == args.anexo_id, Anexo.usuario_id == contexto.usuario_id)
         )
     if anexo is None:
         raise ErroFerramenta("Anexo não encontrado.")
+    nome = nome_seguro(anexo.nome)
     if anexo.tipo.startswith("image/"):
-        return f"{anexo.nome} é uma imagem ({anexo.tipo}); não consigo ler texto dela aqui."
+        tipo = tipo_seguro(anexo.tipo)
+        return _cercado(f"{nome} é uma imagem ({tipo}); não consigo ler texto dela aqui.")
     if anexo.tamanho > TAMANHO_MAXIMO:
         raise ErroFerramenta("O arquivo é grande demais para ler.")
     try:
@@ -113,5 +131,5 @@ async def ler_anexo(args: LerAnexo, contexto: ContextoFerramenta) -> str:
     except ErroFerramenta:
         raise
     except Exception as erro:
-        raise ErroFerramenta(f"Não consegui ler {anexo.nome}.") from erro
-    return f"Arquivo: {anexo.nome}\n\n{texto}" if texto.strip() else f"{anexo.nome} está vazio."
+        raise ErroFerramenta("Não consegui ler este arquivo.") from erro
+    return _cercado(f"Arquivo: {nome}\n\n{texto}" if texto.strip() else f"{nome} está vazio.")

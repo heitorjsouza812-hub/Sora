@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import re
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -119,19 +120,20 @@ def _invisivel(c: str) -> bool:
 def _seguro(texto: str, limite: int, vazio: str) -> str:
     """Uma linha só, curta e visível.
 
-    Normaliza em NFC; tira os invisíveis (formatação, seletores de variação, preenchimentos) e
-    as marcas combinantes sem base; troca quebra de linha, controle e espaços especiais por um
-    espaço; junta os espaços e corta em ``limite`` caracteres. Sem nada visível, ``vazio``."""
+    1) tira os invisíveis (formatação, seletores de variação, preenchimentos); 2) normaliza em
+    NFC (depois de 1: tirar o U+034F entre a letra e o acento deixa o par pronto para virar um
+    caractere só); 3) tira as marcas combinantes sem base (Mn, Mc e Me no começo ou depois de um
+    espaço) e troca quebra de linha, controle e espaços especiais por um espaço; 4) junta os
+    espaços e corta em ``limite`` caracteres. Sem nada visível, ``vazio``."""
     import unicodedata
 
+    sem_invisiveis = unicodedata.normalize("NFC", "".join(c for c in texto if not _invisivel(c)))
     saida: list[str] = []
-    for c in unicodedata.normalize("NFC", texto):
-        if _invisivel(c):
-            continue
+    for c in sem_invisiveis:
         categoria = unicodedata.category(c)
         if categoria[0] in ("C", "Z"):
             saida.append(" ")
-        elif categoria in ("Mn", "Me") and (not saida or saida[-1] == " "):
+        elif categoria[0] == "M" and (not saida or saida[-1] == " "):
             continue  # marca combinante sem base
         else:
             saida.append(c)
@@ -145,9 +147,13 @@ def nome_seguro(nome: str) -> str:
     return _seguro(nome, MAX_NOME, NOME_VAZIO)
 
 
+def tipo_seguro(tipo: str) -> str:
+    return _seguro(tipo, MAX_TIPO, TIPO_VAZIO)
+
+
 def _linha(anexo: AnexoDaEntrada) -> str:
     nome = _escapar(nome_seguro(anexo.nome))
-    tipo = _escapar(_seguro(anexo.tipo, MAX_TIPO, TIPO_VAZIO))
+    tipo = _escapar(tipo_seguro(anexo.tipo))
     return f"- {nome} ({tipo}) — anexo_id: {anexo.id}"
 
 
@@ -204,49 +210,48 @@ def blocos_dos_turnos_antigos(
     "+N anexos anteriores" na mensagem mais velha que tinha anexo. Não há ferramenta que liste
     anexos, então a linha só diz que eles existem."""
     vistos: set[UUID] = set()
-    todos: dict[Any, list[AnexoDaEntrada]] = {}
+    ordem: list[tuple[Any, AnexoDaEntrada]] = []  # sem repetidos, da mensagem mais nova
     for mensagem_id in reversed(ids_em_ordem):
-        novos = [a for a in anexos.get(mensagem_id, ()) if a.id not in vistos]
-        vistos.update(a.id for a in novos)
-        if novos:
-            todos[mensagem_id] = novos
-    inteira = {mensagem_id: _lista(lista) for mensagem_id, lista in todos.items()}
-    if _tokens("".join(inteira.values())) <= orcamento:
-        return inteira  # cabe tudo: nem precisa reservar a linha "+N"
-    reserva = _tokens(_lista([], _nota_de_omitidos(10**6)))
-    if reserva > orcamento:
-        return {}  # nem a linha "+N" cabe: a lista dos turnos antigos sai inteira
-
-    vistos = set()
-    mantidos: dict[Any, list[AnexoDaEntrada]] = {}
-    omitidos: set[UUID] = set()
-    gasto = 0
-    for mensagem_id in reversed(ids_em_ordem):
-        desta: list[AnexoDaEntrada] = []
-        custo = 0
         for anexo in anexos.get(mensagem_id, ()):
-            if anexo.id in vistos:
-                continue
-            vistos.add(anexo.id)
-            if omitidos:
-                omitidos.add(anexo.id)
-                continue
-            novo = _tokens(_lista([*desta, anexo]))
-            if gasto + novo + reserva > orcamento:
-                omitidos.add(anexo.id)
-                continue
-            desta.append(anexo)
-            custo = novo
-        if desta:
-            mantidos[mensagem_id] = desta
-            gasto += custo
-    blocos = {mensagem_id: _lista(lista) for mensagem_id, lista in mantidos.items()}
-    if omitidos:
-        mais_velha = next(i for i in ids_em_ordem if anexos.get(i))
-        blocos[mais_velha] = _lista(mantidos.get(mais_velha, []), _nota_de_omitidos(len(omitidos)))
-    if _tokens("".join(blocos.values())) > orcamento:  # trava final: nunca passa do teto
+            if anexo.id not in vistos:
+                vistos.add(anexo.id)
+                ordem.append((mensagem_id, anexo))
+    if not ordem:
         return {}
-    return blocos
+    mais_velha = next(i for i in ids_em_ordem if anexos.get(i))
+
+    def montar(quantos: int) -> dict[Any, str]:
+        """Os ``quantos`` mais recentes listados; o resto vira a linha "+N" com N exato."""
+        por_mensagem: dict[Any, list[AnexoDaEntrada]] = {}
+        for mensagem_id, anexo in ordem[:quantos]:
+            por_mensagem.setdefault(mensagem_id, []).append(anexo)
+        blocos = {mensagem_id: _lista(lista) for mensagem_id, lista in por_mensagem.items()}
+        if omitidos := len(ordem) - quantos:
+            blocos[mais_velha] = _lista(
+                por_mensagem.get(mais_velha, []), _nota_de_omitidos(omitidos)
+            )
+        return blocos
+
+    def cabe(blocos: dict[Any, str]) -> bool:
+        return _tokens("".join(blocos.values())) <= orcamento
+
+    inteira = montar(len(ordem))
+    if cabe(inteira):
+        return inteira
+    # Com a linha "+N", o custo cresce com o número de listados (cada anexo é uma linha de dezenas
+    # de caracteres; a linha "+N" só muda um dígito): busca binária pelo maior que cabe, com o
+    # custo real da linha, sem reserva fixa.
+    melhor: dict[Any, str] = {}
+    baixo, alto = 0, len(ordem) - 1
+    while baixo <= alto:
+        meio = (baixo + alto) // 2
+        tentativa = montar(meio)
+        if cabe(tentativa):
+            melhor, baixo = tentativa, meio + 1
+        else:
+            alto = meio - 1
+    # Sem nada que caiba (nem a linha "+N" sozinha), a lista dos turnos antigos sai inteira.
+    return melhor if cabe(melhor) else {}
 
 
 async def anexos_das_mensagens(
@@ -285,6 +290,46 @@ def _quais(quantas: int) -> str:
 
 def _qual(posicao: int, total: int) -> str:
     return "a imagem" if total == 1 else f"a {posicao}ª imagem"
+
+
+_MOTIVOS = re.compile(
+    r"\((passa de \d+ imagens por mensagem|passa de \d+ MB|não consegui abrir o arquivo)\)"
+)
+_FIM_SEM_VISAO = AVISO_SEM_VISAO.split("{quais}", 1)[1]
+_INICIO_SEM_VISAO = AVISO_SEM_VISAO.split("{quais}", 1)[0]
+_AVISO_SEM_VER = re.compile(
+    r"Não consegui mostrar ao modelo: (?P<itens>.+?)\.(?P<resto> As outras seguiram\.)?", re.S
+)
+_ITENS_NOVOS = re.compile(r"a( \d+ª)? imagem \([^()]+\)(; a \d+ª imagem \([^()]+\))*")
+
+
+def aviso_sem_nome(texto: str) -> str:
+    """Aviso de imagem gravado antes do #22 (com o nome do arquivo) reescrito sem o nome.
+
+    O aviso é fala do bot e volta ao modelo como ``AIMessage``, fora da cerca. Só existiram
+    dois modelos de texto fixo desde a etapa 6 (``e42c051``): o de modelo sem visão e o de
+    imagens que não seguiram. Reconhece a mensagem INTEIRA pelo começo e pelo fim fixos; o que
+    não casa (outra fala, aviso no formato novo) passa igual."""
+    if texto.startswith(_INICIO_SEM_VISAO) and texto.endswith(_FIM_SEM_VISAO):
+        quais = texto[len(_INICIO_SEM_VISAO) : -len(_FIM_SEM_VISAO)]
+        if quais.startswith("as imagens ") and quais != "as imagens que você anexou":
+            if not re.fullmatch(r"as \d+ imagens que você anexou", quais):
+                return AVISO_SEM_VISAO.format(quais="as imagens que você anexou")
+        elif quais.startswith("a imagem ") and quais != "a imagem que você anexou":
+            return AVISO_SEM_VISAO.format(quais="a imagem que você anexou")
+        return texto
+    casou = _AVISO_SEM_VER.fullmatch(texto)
+    if casou is None or _ITENS_NOVOS.fullmatch(casou["itens"]):
+        return texto
+    motivos = _MOTIVOS.findall(casou["itens"])
+    quantas = len(motivos)
+    if quantas == 0:
+        novo = "Não consegui mostrar ao modelo algumas imagens que você anexou."
+    else:
+        imagens = "1 imagem" if quantas == 1 else f"{quantas} imagens"
+        unicos = "; ".join(dict.fromkeys(motivos))
+        novo = f"Não consegui mostrar ao modelo {imagens} que você anexou ({unicos})."
+    return novo + (casou["resto"] or "")
 
 
 async def montar_entrada(

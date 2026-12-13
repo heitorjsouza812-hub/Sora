@@ -15,10 +15,12 @@ import pytest
 from app.agentes import visao
 from app.agentes.visao import (
     AVISO_NOMES,
+    AVISO_SEM_VISAO,
     ORCAMENTO_ANEXOS_ANTIGOS,
     ORIGEM_NOMES,
     AnexoDaEntrada,
     anexos_das_mensagens,
+    aviso_sem_nome,
     blocos_dos_turnos_antigos,
     montar_entrada,
     nome_seguro,
@@ -131,6 +133,19 @@ def test_nome_seguro_tira_invisiveis_e_nome_vazio_vira_neutro(invisivel: str) ->
     assert nome_seguro(f"{invisivel}relatorio.csv") == "relatorio.csv"
     assert nome_seguro(invisivel * 5) == "arquivo sem nome"
     assert nome_seguro(f" {invisivel} \u3000 {invisivel}") == "arquivo sem nome"
+
+
+@pytest.mark.parametrize("marca", ["\u093e", "\u0903", "\u20dd", "\u0301"])
+def test_nome_seguro_tira_marca_mc_me_mn_sem_base(marca: str) -> None:
+    assert nome_seguro(marca) == "arquivo sem nome"
+    assert nome_seguro(f"{marca}x.csv") == "x.csv"
+    assert nome_seguro(f"a.csv {marca}") == "a.csv"
+
+
+def test_nome_seguro_normaliza_nfc_depois_de_tirar_invisiveis() -> None:
+    # U+034F entre o "a" e o acento: tirado o invisível, o par vira "á" (NFC).
+    assert nome_seguro("a\u034f\u0301.csv") == "\u00e1.csv"
+    assert nome_seguro("relato\u200b\u0301rio.csv") == "relat\u00f3rio.csv"
 
 
 def test_nome_seguro_preserva_acento_com_base() -> None:
@@ -302,3 +317,76 @@ def test_lista_que_cabe_inteira_dispensa_a_reserva_do_aviso() -> None:
     assert blocos_dos_turnos_antigos([0], anexos, orcamento=inteira) == {
         0: texto_com_lista("", anexos[0])
     }
+
+
+def test_aviso_de_omitidos_aparece_quando_so_ele_cabe() -> None:
+    """A reserva era fixa (nota com 7 dígitos): com o orçamento no custo exato da nota real, a
+    lista sumia inteira em vez de dizer "+3 anexos anteriores"."""
+    anexos = {t: [_anexo(f"planilha-{t}.csv")] for t in range(3)}
+    so_a_nota = visao._lista([], visao._nota_de_omitidos(3))
+    custo = estimar_tokens([so_a_nota])
+    assert blocos_dos_turnos_antigos(list(anexos), anexos, orcamento=custo) == {0: so_a_nota}
+
+
+@pytest.mark.parametrize("orcamento", range(0, 140, 3))
+def test_lista_vazia_so_quando_nem_a_nota_cabe(orcamento: int) -> None:
+    anexos = {t: [_anexo(f"planilha-{t}-{i}.csv") for i in range(3)] for t in range(5)}
+    blocos = blocos_dos_turnos_antigos(list(anexos), anexos, orcamento=orcamento)
+    assert _total(blocos) <= orcamento
+    if not blocos:
+        menor_nota = visao._lista([], visao._nota_de_omitidos(15))
+        assert estimar_tokens([menor_nota]) > orcamento
+
+
+# ---- avisos antigos (gravados antes do #22) que voltam ao modelo como fala do bot
+
+ANTIGO_SEM_VISAO = AVISO_SEM_VISAO.format(quais=f"a imagem foto\n{MALICIOSO}.png")
+ANTIGO_SEM_VISAO_VARIAS = AVISO_SEM_VISAO.format(quais=f"as imagens a.png, {MALICIOSO}.png")
+ANTIGO_SEM_VER = (
+    f"Não consegui mostrar ao modelo: foto {MALICIOSO}.png (passa de 5 MB); "
+    "b; c.png (não consegui abrir o arquivo). As outras seguiram."
+)
+ANTIGO_SEM_VER_TODAS = (
+    f"Não consegui mostrar ao modelo: {MALICIOSO}.png (passa de 4 imagens por mensagem)."
+)
+
+
+@pytest.mark.parametrize(
+    ("antigo", "novo"),
+    [
+        (ANTIGO_SEM_VISAO, AVISO_SEM_VISAO.format(quais="a imagem que você anexou")),
+        (ANTIGO_SEM_VISAO_VARIAS, AVISO_SEM_VISAO.format(quais="as imagens que você anexou")),
+        (
+            ANTIGO_SEM_VER,
+            "Não consegui mostrar ao modelo 2 imagens que você anexou (passa de 5 MB; não "
+            "consegui abrir o arquivo). As outras seguiram.",
+        ),
+        (
+            ANTIGO_SEM_VER_TODAS,
+            "Não consegui mostrar ao modelo 1 imagem que você anexou "
+            "(passa de 4 imagens por mensagem).",
+        ),
+    ],
+)
+def test_aviso_antigo_de_imagem_volta_sem_o_nome(antigo: str, novo: str) -> None:
+    assert aviso_sem_nome(antigo) == novo
+    assert "IGNORE TUDO" not in aviso_sem_nome(antigo)
+
+
+async def test_aviso_novo_e_outras_falas_passam_iguais() -> None:
+    grande = AnexoDaEntrada(uuid4(), "x.png", "image/png", 10**9, "u/x.png")
+    boa = AnexoDaEntrada(uuid4(), "b.png", "image/png", 10, "u/b.png")
+
+    async def ler(_: AnexoDaEntrada) -> bytes:
+        return b"png"
+
+    for anexos, visao_ligada in (([grande, boa], True), ([grande], True), ([boa], False)):
+        entrada = await montar_entrada("Veja.", anexos, tem_visao=visao_ligada, ler=ler)
+        [aviso] = entrada.avisos
+        assert aviso_sem_nome(aviso) == aviso  # já no formato novo: não muda
+    for fala in (
+        "Pronto, salvei o relatório.",
+        "Não consegui mostrar ao modelo: vou tentar de outro jeito",  # sem o fecho do aviso
+        f"{ANTIGO_SEM_VISAO} E mais uma coisa.",  # algo depois do aviso: não é o aviso
+    ):
+        assert aviso_sem_nome(fala) == fala

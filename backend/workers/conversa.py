@@ -160,6 +160,7 @@ async def _responder_direto_sem_fila(
     from app.agentes.ancora import aplicar_habilidade_forcada
     from app.agentes.visao import (
         anexos_das_mensagens,
+        aviso_sem_nome,
         blocos_dos_turnos_antigos,
         com_bloco,
         preparar_entrada,
@@ -294,7 +295,8 @@ async def _responder_direto_sem_fila(
             "messages": [
                 HumanMessage(com_bloco(m.conteudo, blocos_antigos.get(m.id, "")))
                 if m.autor == AutorMensagem.USUARIO
-                else AIMessage(m.conteudo)
+                # Aviso de imagem gravado antes do #22 trazia o nome do arquivo: volta sem ele.
+                else AIMessage(aviso_sem_nome(m.conteudo))
                 for m in historico
             ]
             + [HumanMessage(entrada_usuario.conteudo)]
