@@ -32,7 +32,9 @@ VERSOES: dict[str, int] = {
     "especialista_designer": 1,
     "perfil_agente": 1,
     "verificador": 1,
-    "revisor_acoes": 1,
+    # v2 (Fase 1, PR #19): consequência (envio, pagamento, apagar) sempre BLOQUEAR, mesmo pedida
+    # e disfarçada; criar e editar no espaço do usuário PERMITIR. A v1 continua no disco.
+    "revisor_acoes": 2,
     "memoria_sintese": 1,
     "memoria_verificacao": 1,
     "aprender_correcoes": 1,  # Onda 3: aprender com correções (app/memoria/aprendizado.py)
